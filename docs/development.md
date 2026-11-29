@@ -2,7 +2,7 @@
 
 Run all commands from the repository root.
 
-pnpm 11.18.0 is the default package manager, pinned by `packageManager` in `package.json`. Use `pnpm install --frozen-lockfile` after checkout. `pnpm-lock.yaml` is the sole repository lockfile; dependency changes update it with pnpm. `pnpm-workspace.yaml` allows the pinned esbuild build script, disables optional fsevents builds and rejects unreviewed dependency builds. npm's `allowScripts` remains available for npm users; consumer acceptance checks both package managers.
+pnpm 11.18.0 is the default package manager, pinned by `packageManager` in `package.json`. Use `pnpm install --frozen-lockfile` after checkout. `pnpm-lock.yaml` is the sole repository lockfile; dependency changes update it with pnpm. `pnpm-workspace.yaml` allows the pinned esbuild build script, disables optional fsevents builds and rejects unreviewed dependency builds. npm's `allowScripts` remains available for npm users; consumer acceptance validates pnpm installations.
 
 For a persistent `fdg` command, follow [global installation and Git Bash PATH configuration](operations.md#global-installation-and-git-bash). After rebuilding the tarball, reinstall it to update the global command; use `--force` when retaining the same package version. Packing an archive and initializing an instance are separate operations.
 
@@ -133,7 +133,7 @@ The 101-item bilingual fixture exercises full static build and browser flows. `f
 
 ## Installable CLI acceptance
 
-`pnpm run build` creates all runtime JavaScript before packing. `pnpm run test:package` packs through the invoking manager and validates separate pnpm and npm consumer installs, with strict dependency-build policies. It rejects deprecation warnings from either manager and exercises default user paths, read-only diagnosis, detached completion, Skill receipts, copied-runtime parsers and fresh pnpm dlx/npm exec caches. pnpm consumer installs use the default linked dependency layout. The npm compatibility client must also be available; package CI pins npm 11.17.0. Package contents exclude test/developer code, source history, private data and reference checkouts. Core dependencies contain neither better-sqlite3 nor DSH; node:sqlite provides storage, and DSH installation is an explicit operation.
+`pnpm run build` creates all runtime JavaScript before packing. `pnpm run test:package` requires pnpm, packs with `pnpm pack` and validates a pnpm consumer install with a strict dependency-build policy. It rejects deprecation warnings and exercises default user paths, read-only diagnosis, detached completion, Skill receipts, copied-runtime parsers and a fresh pnpm dlx cache. The consumer install uses pnpm's default linked dependency layout. Package contents exclude test/developer code, source history, private data and reference checkouts. Core dependencies contain neither better-sqlite3 nor DSH; node:sqlite provides storage, and DSH installation is an explicit operation.
 
 The package CI matrix runs Node 26 on Windows, Linux and macOS. All three platforms build and run tarball acceptance; Windows and macOS also run `pnpm test --suite=package`. Pages runs the complete test suite once on Linux for full validation, alongside the existing theme/browser checks. This avoids repeating Linux tests in the package workflow. Both workflows cancel superseded runs on the same ref. Configuring CI does not establish that those remote jobs passed. Record local Node/platform results separately from unrun remote CI, real provider work, push/deployment and registry publication.
 

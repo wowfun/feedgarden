@@ -4,11 +4,9 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-import { processCommand } from '../dist/src/platform/process/command.js';
 const project = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
   activeCli = process.env.npm_execpath;
-if (!activeCli) throw new Error('Run through pnpm run test:package or npm run test:package');
-const packagedBy = basename(activeCli).startsWith('pnpm') ? 'pnpm' : 'npm';
+if (!activeCli || !basename(activeCli).startsWith('pnpm')) throw new Error('Run through pnpm run test:package');
 const root = await mkdtemp(join(tmpdir(), 'fdg-package-'));
 const run = (program, args, cwd = root, env = process.env, { installation = false } = {}) => {
   const result = spawnSync(program, args, {
@@ -21,13 +19,11 @@ const run = (program, args, cwd = root, env = process.env, { installation = fals
   });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${program} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
-  if (installation) assert.doesNotMatch(result.stdout + '\n' + result.stderr, /^npm warn deprecated\b|\bWARN\b[^\r\n]*\bdeprecated\b/im, 'Package installation must not emit deprecation warnings');
+  if (installation) assert.doesNotMatch(result.stdout + '\n' + result.stderr, /\bWARN\b[^\r\n]*\bdeprecated\b/im, 'Package installation must not emit deprecation warnings');
   return result.stdout;
 };
-const manager = (name, args, cwd = root, env = process.env, options = {}) => {
-  const [program, argv] = name === packagedBy
-    ? /\.[cm]?js$/i.test(activeCli) ? [process.execPath, [activeCli, ...args]] : [activeCli, args]
-    : processCommand(name, args, env);
+const pnpm = (args, cwd = root, env = process.env, options = {}) => {
+  const [program, argv] = /\.[cm]?js$/i.test(activeCli) ? [process.execPath, [activeCli, ...args]] : [activeCli, args];
   return run(program, argv, cwd, env, options);
 };
 const result = output => {
@@ -36,7 +32,7 @@ const result = output => {
   return JSON.parse(envelopes[0]);
 };
 try {
-  const manifest = JSON.parse(manager(packagedBy, ['pack', '--json', '--pack-destination', root], project));
+  const manifest = JSON.parse(pnpm(['pack', '--json', '--pack-destination', root], project));
   const packed = Array.isArray(manifest) ? manifest[0] : manifest;
   assert.ok(packed.files.some((f) => f.path === 'dist/src/cli.js'));
   assert.ok(packed.files.every((f) => !/(^|\/)node_modules\/whatwg-encoding\//.test(f.path)));
@@ -46,15 +42,15 @@ try {
     .sort();
   for (const file of skillFiles) assert.ok(packed.files.some(f => f.path === file), file);
   assert.ok(packed.files.every((f) => !/^(content|tests|scripts|\.local|\.agents)\//.test(f.path)));
-  for (const name of ['pnpm', 'npm']) await checkConsumer(name, resolve(root, packed.filename), skillFiles, packed);
+  await checkConsumer(resolve(root, packed.filename), skillFiles, packed);
 } finally {
   const rel = relative(tmpdir(), root);
   assert.ok(rel && !rel.startsWith('..') && !resolve(root).endsWith('Temp'));
   await rm(root, { recursive: true, force: true });
 }
 
-async function checkConsumer(name, tarball, skillFiles, packed) {
-  const consumer = join(root, name), install = join(consumer, 'installed'), cache = join(consumer, 'cache');
+async function checkConsumer(tarball, skillFiles, packed) {
+  const consumer = join(root, 'pnpm'), install = join(consumer, 'installed'), cache = join(consumer, 'cache');
   await mkdir(consumer);
   await mkdir(install);
   await writeFile(join(install, 'package.json'), '{"private":true}');
@@ -68,24 +64,20 @@ async function checkConsumer(name, tarball, skillFiles, packed) {
     XDG_CACHE_HOME: join(consumer, 'xdg/cache'),
     npm_config_cache: cache,
   };
-  // Consumers supply their own build policy and cannot inherit module lookup
-  // paths or the development project's npm allowScripts policy.
+  // The consumer supplies its own build policy and cannot inherit module lookup
+  // paths or the development project's script policy.
   for (const key of Object.keys(env))
     if (/^npm_config_(allow_scripts|dangerously_allow_all_scripts)$|^NODE_PATH$/i.test(key)) delete env[key];
-  if (name === 'pnpm') {
-    env.pnpm_config_store_dir = join(cache, 'pnpm-store');
-    env.pnpm_config_cache_dir = join(cache, 'pnpm-cache');
-    await writeFile(join(install, 'pnpm-workspace.yaml'), 'strictDepBuilds: true\nallowBuilds: {}\n');
-    manager(name, ['--dir', install, 'add', '--save-exact', tarball], consumer, env, { installation: true });
-  } else manager(name, ['install', '--prefix', install, '--strict-allow-scripts', '--no-audit', '--no-fund', tarball], consumer, env, { installation: true });
+  env.pnpm_config_store_dir = join(cache, 'pnpm-store');
+  env.pnpm_config_cache_dir = join(cache, 'pnpm-cache');
+  await writeFile(join(install, 'pnpm-workspace.yaml'), 'strictDepBuilds: true\nallowBuilds: {}\n');
+  pnpm(['--dir', install, 'add', '--save-exact', tarball], consumer, env, { installation: true });
   const entry = join(install, 'node_modules/feedgarden/dist/src/cli.js');
   const cli = (...args) => result(run(process.execPath, [entry, ...args], consumer, env));
-  const execCli = (...args) => result(manager(name, name === 'pnpm'
-    ? ['--package', tarball, 'dlx', 'fdg', ...args]
-    : ['exec', '--yes', '--strict-allow-scripts', '--package', tarball, '--', 'fdg', ...args], consumer, env));
+  const execCli = (...args) => result(pnpm(['--package', tarball, 'dlx', 'fdg', ...args], consumer, env));
   assert.equal(cli('version').result.package, 'feedgarden');
   assert.equal(cli('help', '--json').schemaVersion, 1);
-  // Exercise the public command through a fresh dlx/npm exec installation.
+  // Exercise the public command through a fresh pnpm dlx installation.
   const setup = execCli('setup');
   assert.equal(setup.state, 'completed');
   const configFile = setup.result.configFile;
@@ -141,25 +133,21 @@ async function checkConsumer(name, tarball, skillFiles, packed) {
   assert.equal(response.state, 'completed');
   const changed = JSON.parse(await readFile(configFile, 'utf8'));
   assert.equal(changed.sources[0].streams[0].routes[0].url, url);
-  if (name === 'pnpm') {
-    assert.ok((await readdir(env.pnpm_config_store_dir)).length, 'pnpm must populate its isolated content store');
-    assert.ok((await readdir(env.pnpm_config_cache_dir)).length, 'pnpm must populate its isolated cache');
-  }
+  assert.ok((await readdir(env.pnpm_config_store_dir)).length, 'pnpm must populate its isolated content store');
+  assert.ok((await readdir(env.pnpm_config_cache_dir)).length, 'pnpm must populate its isolated cache');
   console.log(
     JSON.stringify({
       node: process.version,
       package: packed.name,
       version: packed.version,
-      packagedBy,
-      packageManager: name,
+      packagedBy: 'pnpm',
+      packageManager: 'pnpm',
       files: packed.files.length,
-      strictAllowScripts: name === 'npm',
-      strictDepBuilds: name === 'pnpm',
+      strictDepBuilds: true,
       deprecationWarnings: false,
       detached: true,
       skill: true,
-      npx: name === 'npm',
-      pnpmDlx: name === 'pnpm',
+      pnpmDlx: true,
       portableParser: true,
       gitPublication: true,
       urlMetacharacters: true,

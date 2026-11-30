@@ -59,6 +59,9 @@ test('workspace resolution does not create files and overrides are config-relati
         DateTime.now().setZone('Asia/Shanghai').startOf('day').minus({ days: 7 }).toUTC().toISO(),
       );
       assert.equal(store.meta('instanceId'), loaded.config.instanceId);
+      assert.equal(loaded.config.sources.find(s=>s.id==='hackernews')!.selection!.dailyLimit,10);
+      assert.deepEqual(loaded.config.retention,{days:15,workspaceDays:7});
+      assert.deepEqual(loaded.config.relations,{enabled:false});
     } finally {
       store.close();
     }

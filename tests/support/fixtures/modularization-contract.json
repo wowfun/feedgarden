@@ -26,7 +26,6 @@
       "maxInputChars": 24000,
       "maxItemChars": 4000,
       "maxDailyCalls": 80,
-      "workspaceRetentionDays": 7,
       "maxTranscriptChunks": 64,
       "backend": "opencode",
       "model": "fixture/model"
@@ -63,7 +62,14 @@
           "updateDays": 7
         }
       }
-    ]
+    ],
+    "retention": {
+      "days": 15,
+      "workspaceDays": 7
+    },
+    "relations": {
+      "enabled": false
+    }
   },
   "item": {
     "source": "hackernews",

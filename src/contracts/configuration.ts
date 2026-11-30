@@ -37,11 +37,15 @@ const agentFields = {
   version: z.string().min(1).optional(), timeoutSeconds: z.number().positive().max(300).default(300),
   maxBatchItems: z.number().int().min(1).max(10).default(10), maxInputChars: z.number().int().min(4000).max(24000).default(24000),
   maxItemChars: z.number().int().min(100).max(4000).default(4000), maxDailyCalls: z.number().int().positive().default(80),
-  workspaceRetentionDays: z.number().int().min(0).max(365).default(7),
   maxTranscriptChunks: z.number().int().min(1).max(1024).default(64),
 };
-const agentObjectError: z.core.$ZodErrorMap = issue => issue.code === 'unrecognized_keys' && issue.keys.includes('runtimeDirectory')
-  ? 'agent.runtimeDirectory was removed; agent workspaces are derived from storage.dataDir' : undefined;
+const agentObjectError: z.core.$ZodErrorMap = issue => {
+  if (issue.code !== 'unrecognized_keys') return;
+  const messages = [];
+  if (issue.keys.includes('runtimeDirectory')) messages.push('agent.runtimeDirectory was removed; agent workspaces are derived from storage.dataDir');
+  if (issue.keys.includes('workspaceRetentionDays')) messages.push('agent.workspaceRetentionDays was removed; use retention.workspaceDays');
+  return messages.length ? messages.join('; ') : undefined;
+};
 export const agentSchema = z.union([
   z.object({ ...agentFields, backend: z.literal('opencode').default('opencode'), model: z.string().trim().min(1).optional() }, { error: agentObjectError }).strict(),
   z.object({ ...agentFields, backend: z.literal('dsh'), model: z.string({ error: 'DSH requires an explicit model' }).trim().min(1) }, { error: agentObjectError }).strict(),
@@ -65,6 +69,11 @@ export const targetSchema = z.object({
 export const configSchema = z.object({
   $schema: z.string().optional(), version: z.literal(3), instanceId: z.uuid(),
   storage: z.object({ dataDir: z.string().trim().min(1).optional() }).strict().default({}),
+  relations: z.object({ enabled: z.boolean().default(false) }).strict().default({ enabled: false }),
+  retention: z.object({
+    days: z.number().int().min(0).max(365).default(15).describe('Private content and evidence retention. Set to 0 to disable or cover the active observation and selection windows.'),
+    workspaceDays: z.number().int().min(0).max(365).default(7),
+  }).strict().default({ days: 15, workspaceDays: 7 }),
   timezone: z.string().default('Asia/Shanghai').refine(value => { try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; } }),
   observedDays: z.number().int().min(1).max(30).default(7),
   targets: z.array(targetSchema).default([]),
@@ -74,6 +83,13 @@ export const configSchema = z.object({
   sources: z.array(sourceSchema),
 }).strict().superRefine((config, context) => {
   if (new Set(config.targets.map(target => target.id)).size !== config.targets.length) context.addIssue({ code: 'custom', message: 'Duplicate target ID' });
+  const activeDays = Math.max(config.observedDays, ...config.sources.filter(source => source.enabled).map(source => source.selection?.updateDays ?? 0));
+  if (config.retention.days !== 0 && config.retention.days < activeDays) {
+    context.addIssue({
+      code: 'custom', path: ['retention', 'days'],
+      message: `Retention must cover the active observation and selection windows (at least ${activeDays} days, or 0 to disable)`,
+    });
+  }
   const seen = new Set<string>();
   for (const source of config.sources) {
     if (source.selection && source.id !== (source.selection.method === 'hn-engagement' ? 'hackernews' : 'reddit')) context.addIssue({ code: 'custom', message: `Selection method does not match source: ${source.id}` });

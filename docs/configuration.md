@@ -26,6 +26,8 @@ An explicit workspace uses `.local/feedgarden/{data,state,cache}` beneath its co
 
 ## New and existing instances
 
+This pre-release changes three defaults for existing configurations: Hacker News and Reddit use `selection.dailyLimit=10` when omitted; user storage uses XDG paths on Windows and macOS as well as Linux; and new relation analysis is disabled unless `relations.enabled=true`. Existing valid associations remain visible. Old Windows AppData locations are retired without migration or fallback. In v3 files, replace `agent.workspaceRetentionDays` with `retention.workspaceDays`; the explicit v2 upgrade maps that field automatically.
+
 `setup` creates a UUID, four subscriptions (Hacker News, OpenAI, Anthropic, GitHub), timezone `Asia/Shanghai`, observedDays=7 and no targets. The collection cutoff is today at local midnight minus seven calendar days. Setup refuses an existing config or database.
 
 The repository's `feedgarden.jsonc` deliberately remains the existing site's v2 migration input. `feedgarden.development.jsonc` is a separate v3 developer-validation configuration. Do not replace an existing private config with a template.
@@ -96,3 +98,13 @@ Publication worktrees also resolve HTTP(S) remotes through this setting and pass
 Git's pin covers only the configured repository origin. Redirects or pack downloads using another host or port use Git's normal DNS/proxy route and may still encounter Fake-IP failures. Unlike source collection, Git transport does not perform Feedgarden's validation and pinning for every redirect.
 
 Inspecting, adopting and publishing a Jekyll target do not execute or replace its `Gemfile` or `Gemfile.lock`. An existing site's theme version can differ from this package. Local UI builds use the package's bundled dependencies in an isolated directory.
+
+## Retention
+
+`retention.days` defaults to 15 and accepts integers from 0 to 365. Set it to 0 to disable age-based deletion of private content and evidence. A positive value must cover `observedDays` and each enabled source's `selection.updateDays`. Logs and build artifacts have their own lifetimes. `retention.workspaceDays` defaults to 7 and accepts the same range. Set it to 0 to disable normal Agent workspace pruning. In v3 files, use this key in place of `agent.workspaceRetentionDays`. The v2 upgrade moves the old value automatically.
+
+Unpublished content expires from its stable first collection time, including queued retries and accepted but unpublished summaries. A matching durable `feed_publications` row protects published content even when files disappear locally or a remote push has not succeeded. Export recovery/adoption runs before deletion. Small expiration identities and path reservations remain permanently, so collection cannot revive expired IDs or reuse article numbers. See [operations](operations.md#retention-and-space-recovery) for the deletion inventory and maintenance commands.
+
+## Related coverage
+
+`relations.enabled` defaults to `false`. Set it to `true` to enable relation discovery and model judgments during `process`, `sync` and `relate`. Disabled instances skip new relation analysis. Rendering and export keep previously confirmed automatic relationships while valid, and preserve manual related links. See [the current algorithm](related-items.md) for its flow and limits.

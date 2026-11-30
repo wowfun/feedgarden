@@ -25,6 +25,42 @@
       },
       "additionalProperties": false
     },
+    "relations": {
+      "default": {
+        "enabled": false
+      },
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "retention": {
+      "default": {
+        "days": 15,
+        "workspaceDays": 7
+      },
+      "type": "object",
+      "properties": {
+        "days": {
+          "default": 15,
+          "description": "Private content and evidence retention. Set to 0 to disable or cover the active observation and selection windows.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        },
+        "workspaceDays": {
+          "default": 7,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        }
+      },
+      "additionalProperties": false
+    },
     "timezone": {
       "default": "Asia/Shanghai",
       "type": "string"
@@ -291,12 +327,6 @@
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
             },
-            "workspaceRetentionDays": {
-              "default": 7,
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 365
-            },
             "maxTranscriptChunks": {
               "default": 64,
               "type": "integer",
@@ -414,12 +444,6 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
-            },
-            "workspaceRetentionDays": {
-              "default": 7,
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 365
             },
             "maxTranscriptChunks": {
               "default": 64,

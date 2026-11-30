@@ -22,6 +22,12 @@ Verification commands default to the isolated v3 `feedgarden.development.jsonc` 
 
 `verify:collect` reuses the selected configuration's Twitter installation when checking X, while collection evidence and database state remain isolated.
 
+## Relation evaluation
+
+Run `pnpm run eval:relations` for offline candidate counts, batch counts and serialized input sizes against the frozen corpus. It accepts `--mode=baseline|candidate|both` and `--output=FILE`. Corpus hashes are checked before evaluation. The frozen baseline under `tests/support/fixtures/` is evaluation code only. Character counts exclude instruction/tool overhead, responses and retries; they are not measured token usage.
+
+`pnpm run eval:relations:live --model=provider/model` explicitly makes paid model calls through the configured local OpenCode account. It uses three labeled synthetic cases, compares padded and compact evidence, and records verdicts, attempts and provider usage in `.local/validation/relations-live/results.json`. `--output=DIR` selects another isolated destination. The harness has a 24-call daily cap and reuses its saved task cache; a fresh output directory starts a fresh comparison. It runs independently of the ordinary `relations.enabled` generation flag. Treat its small sample as a regression check, not a quality benchmark.
+
 ## Pinned theme changes
 
 Developer `verify:scale` and `dev:site:build` use the root Gemfile/Gemfile.lock. Consumer publication uses the identical trusted copies in resources/ui. Run `bundle install` after checkout. Implement reusable theme changes upstream, publish and verify the gem, then update the exact version and run `bundle update jekyll-obsidian-site`. Commit both dependency files with Windows and Linux platforms. Builds use frozen Bundler resolution and precompiled gem assets; they do not clone the theme or run its frontend toolchain.

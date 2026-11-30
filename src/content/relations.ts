@@ -20,8 +20,17 @@ import { archivedPublications } from './publications.js';
 import { isAuthoredPath } from './authored.js';
 
 const WINDOW = 72 * 3600_000;
-export interface Publication { path: string; title: string; text: string; url: string; date: number; hash: string }
-interface Verdict { id: string; verdict: string; reason: string; evidence: [string, string] }
+export interface Publication {
+  path: string;
+  title: string;
+  text: string;
+  url: string;
+  date: number;
+  hash: string;
+  identity?: string;
+  item?: { source: string; id: string };
+}
+interface Verdict { id: string; verdict: string; reason?: string; evidence?: [string, string] }
 interface Pair { id: string; texts: [string, string]; left: Publication; right: Publication; score: number }
 export interface RecommendationManifest { version: 1; items: Record<string, { path: string; expires_at: string }[]> }
 export function recentPublication(date: string | number, at = nowIso()): boolean {
@@ -37,10 +46,15 @@ export function publication(path: string, markdown: string, at: string | null = 
     if (fields.publish !== true || fields.content_type !== 'post' || typeof fields.title !== 'string') return;
     const date = Date.parse(String(fields.date));
     if (!Number.isFinite(date) || at !== null && !recentPublication(date, at)) return;
-    const body = markdown.slice(front.end).split(/\n## (?:Media|媒体)\r?\n/)[0]!;
-    const text = (fields.title + '\n' + (fields.description ?? '') + '\n' + body).normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, 4000);
+    const body = markdown.slice(front.end).split(/\n## (?:Media|媒体|HN discussion|HN 热门讨论)\r?\n/)[0]!;
+    if (!/[\p{L}\p{N}]/u.test(body)) return;
+    const text = (fields.title + '\n' + body).normalize('NFKC').replace(/\s+/g, ' ').trim().slice(0, 1200);
     const url = typeof fields.source_url === 'string' ? safeUrl(fields.source_url) : '';
-    return { path, title: fields.title, text, url, date, hash: hash({ text, date, url }) };
+    const item = typeof fields.feed_source === 'string' && typeof fields.feed_source_id === 'string'
+      ? { source: fields.feed_source, id: fields.feed_source_id }
+      : undefined;
+    const identity = item ? JSON.stringify([item.source, item.id]) : url || path;
+    return { path, title: fields.title, text, url, date, identity, item, hash: hash({ text, identity }) };
   } catch { /* Malformed retained archives remain opaque, not model inputs. */ }
 }
 export async function publications(root: string, at = nowIso()): Promise<Publication[]> {
@@ -65,19 +79,10 @@ export function corePublications(config: InstanceContext, store: Storage, at = n
   for (const post of coreEvidence(config, store, at)) if (!posts.has(post.path)) posts.set(post.path, post);
   return [...posts.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
-/** Parse each retained representation once; preserve precedence at each evidence date. */
-export function corePublicationIndex(config: InstanceContext, store: Storage) {
-  const paths = new Map<string, Publication[]>();
-  for (const post of coreEvidence(config, store, null)) {
-    const versions = paths.get(post.path) ?? [];
-    versions.push(post); paths.set(post.path, versions);
-  }
-  return { get: (path: string, at: string) => paths.get(path)?.find(post => recentPublication(post.date, at)) };
-}
-function* coreEvidence(config: InstanceContext, store: Storage, at: string | null): IterableIterator<Publication> {
+function* coreEvidence(config: InstanceContext, store: Storage, at: string): IterableIterator<Publication> {
   const zones = new Map(config.sources.map(source => [source.id, source.timezone]));
   for (const record of iterateAcceptedItems(store)) {
-    if (at !== null && !recentPublication(record.date, at)) continue;
+    if (!recentPublication(record.date, at)) continue;
     const day = DateTime.fromISO(record.date).setZone(zones.get(record.item.source) ?? 'Asia/Shanghai').toISODate()!;
     const path = itemPath(record.item.source, day, store.itemNumber(record.item.source, record.item.id, day));
     const post = publication(path, renderItem(record, 'en'), at);
@@ -92,72 +97,60 @@ function* coreEvidence(config: InstanceContext, store: Storage, at: string | nul
   }
 }
 
-function grams(text: string): Set<string> {
-  const chars = [...text.normalize('NFKC').toLowerCase().replace(/https?:\/\/\S+/g, '').replace(/[^\p{L}\p{N}]/gu, '')];
-  return new Set(chars.slice(1).map((c, i) => chars[i]! + c));
+const stop = new Set('a an the and or but if of to in on at for from by with as is are was were be been being this that these those it its into about not no new how what when where who why will can could would should has have had more most than then also over under their they them we our you your'.split(' '));
+export function relationTerms(text: string): Set<string> {
+  const words=text.normalize('NFKC').toLowerCase().replace(/https?:\/\/\S+/g,'').match(/[\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+)*/gu)??[];
+  const terms=new Set<string>();
+  for(const word of words) {
+    if(/\p{Script=Han}/u.test(word)) {const chars=[...word]; for(let i=0;i+1<chars.length;i++)terms.add(chars[i]!+chars[i+1]!);}
+    else if(word.length>=2&&!stop.has(word))terms.add(word);
+  }
+  return terms;
 }
-export function candidatePairs(posts: Publication[]): Pair[] {
-  const sets = new Map(posts.map(post => [post.path, grams(post.title + ' ' + post.text.slice(0, 600))]));
-  const postings = new Map<string, number[]>();
-  posts.forEach((post, index) => {
-    for (const gram of sets.get(post.path)!) {
-      const indices = postings.get(gram);
-      if (indices) indices.push(index); else postings.set(gram, [index]);
-    }
-  });
-  type Candidate = { target: Publication; score: number };
-  const top: Candidate[][] = posts.map(() => []);
-  const order = (a: Candidate, b: Candidate) => b.score - a.score || b.target.date - a.target.date || a.target.path.localeCompare(b.target.path);
-  function retain(source: number, target: number, score: number): void {
-    const candidates = top[source]!, candidate = { target: posts[target]!, score };
-    if (candidates.length < 8 || order(candidate, candidates.at(-1)!) < 0) {
-      candidates.push(candidate); candidates.sort(order);
-      if (candidates.length > 8) candidates.pop();
-    }
-  }
-  const counts = new Uint32Array(posts.length);
-  for (let i = 0; i < posts.length; i++) {
-    const source = posts[i]!, a = sets.get(source.path)!, touched: number[] = [];
-    // Postings are ordered by article index. Count each unordered intersection
-    // once, skipping pairs with no shared grams, then update both top-eight lists.
-    for (const gram of a) {
-      const indices = postings.get(gram)!;
-      for (let offset = indices.length - 1; offset >= 0; offset--) {
-        const j = indices[offset]!;
-        if (j <= i) break;
-        const common = counts[j]!;
-        if (!common) touched.push(j);
-        counts[j] = common + 1;
-      }
-    }
-    for (const j of touched) {
-      const common = counts[j]!, target = posts[j]!;
-      counts[j] = 0;
-      if (source.path === target.path || source.url && target.url === source.url) continue;
-      const score = common / Math.max(1, Math.min(a.size, sets.get(target.path)!.size));
-      if (common < 3 || score < 0.01) continue;
-      retain(i, j, score); retain(j, i, score);
+export function candidatePairs(posts: Publication[], options: { mutual?: boolean; limit?: number } = {}): Pair[] {
+  posts=[...posts].sort((a,b)=>a.path.localeCompare(b.path));
+  const sets=posts.map(p=>relationTerms(p.title+' '+p.text.slice(0,600))), df=new Map<string,number>();
+  const postings=new Map<string,number[]>();
+  sets.forEach((set,index)=>{for(const t of set){df.set(t,(df.get(t)??0)+1); const list=postings.get(t)??[]; list.push(index);postings.set(t,list);}});
+  const weights=new Map([...df].map(([t,n])=>[t,(Math.log((posts.length+1)/(n+1))+1)**2]));
+  const norms=sets.map(set=>Math.sqrt([...set].reduce((sum,t)=>sum+weights.get(t)!,0)));
+  const top:{index:number;score:number}[][]=posts.map(()=>[]), limit=options.limit??3;
+  const retain=(i:number,j:number,score:number)=>{const list=top[i]!;list.push({index:j,score});list.sort((a,b)=>b.score-a.score||posts[b.index]!.date-posts[a.index]!.date||posts[a.index]!.path.localeCompare(posts[b.index]!.path));if(list.length>limit)list.pop();};
+  for(let i=0;i<posts.length;i++) {
+    const matches=new Map<number,{common:number;dot:number}>();
+    for(const term of sets[i]!)for(const j of postings.get(term)!) if(j>i){const m=matches.get(j)??{common:0,dot:0};m.common++;m.dot+=weights.get(term)!;matches.set(j,m);}
+    for(const [j,{common,dot}] of matches) {
+      if(posts[i]!.url&&posts[i]!.url===posts[j]!.url)continue;
+      const score=dot/Math.max(1,norms[i]!*norms[j]!);
+      if(common<2||score<0.25)continue;
+      retain(i,j,score);retain(j,i,score);
     }
   }
-  const pairs = new Map<string, Pair>();
-  posts.forEach((source, index) => {
-    for (const { target, score } of top[index]!) {
-      const [left, right] = [source, target].sort((a, b) => a.path.localeCompare(b.path)) as [Publication, Publication];
-      const id = hash({ paths: [left.path, right.path], hashes: [left.hash, right.hash] });
-      pairs.set(id, { id, left, right, texts: [left.text, right.text], score });
-    }
-  });
-  // Spend the shared budget on the strongest candidates before weak new matches.
-  return [...pairs.values()].sort((a, b) => b.score - a.score || Math.max(b.left.date, b.right.date) - Math.max(a.left.date, a.right.date) || a.id.localeCompare(b.id));
+  const pairs=new Map<string,Pair>();
+  top.forEach((list,i)=>{for(const {index:j,score} of list){if(options.mutual!==false&&!top[j]!.some(c=>c.index===i))continue;
+    const [left,right]=[posts[i]!,posts[j]!].sort((a,b)=>(a.identity??a.path).localeCompare(b.identity??b.path)) as [Publication,Publication];
+    const id=hash({identities:[left.identity??left.path,right.identity??right.path],hashes:[left.hash,right.hash]});
+    pairs.set(id,{id,left,right,texts:[left.text,right.text],score});
+  }});
+  return [...pairs.values()].sort((a,b)=>b.score-a.score||Math.max(b.left.date,b.right.date)-Math.max(a.left.date,a.right.date)||a.id.localeCompare(b.id));
+}
+/** Short references and one copy of each article; pair order stays strongest first. */
+export function relationInput(batch: Pair[]) {
+  const articles:{id:string;text:string}[]=[], ids=new Map<string,string>();
+  const ref=(post:Publication)=>{const key=(post.identity??post.path)+':'+post.hash;let id=ids.get(key);if(!id){id='a'+articles.length;ids.set(key,id);articles.push({id,text:post.text});}return id;};
+  const pairs=batch.map((p,i)=>({id:'p'+i,left:ref(p.left),right:ref(p.right)}));
+  return {articles,pairs};
 }
 
-export async function relate(config: InstanceContext, store: Storage, options: { signal?: AbortSignal; retryFailed?: boolean; generator?: TaskGenerator; resolveAgent?: AgentResolver; modelRoute?: ModelRoute; at?: string } = {}): Promise<{ candidates: number; judged: number; pending: number; deferred: boolean; configurationError?: string }> {
+export async function relate(config: InstanceContext, store: Storage, options: { signal?: AbortSignal; retryFailed?: boolean; generator?: TaskGenerator; resolveAgent?: AgentResolver; modelRoute?: ModelRoute; at?: string } = {}): Promise<{ candidates: number; judged: number; pending: number; deferred: boolean; configurationError?: string; skipped?: 'disabled' }> {
+  options.signal?.throwIfAborted();
+  if (!config.relations.enabled) return { candidates:0,judged:0,pending:0,deferred:false,skipped:'disabled' };
   const at = options.at ?? nowIso();
-  options.signal?.throwIfAborted(); store.assertLease();
+  store.assertLease();
   const candidates = candidatePairs(corePublications(config, store, at));
   options.signal?.throwIfAborted(); store.assertLease();
-  if (!candidates.length) return { candidates: 0, judged: 0, pending: 0, deferred: false };
-  const policy = hash({ revision: 1, skill: await reportTaskSkill('relations') });
+  if (!candidates.length) return { candidates:0,judged:0,pending:0,deferred:false };
+  const policy = hash({ revision: 2, skill: await reportTaskSkill('relations') });
   const resolvedCandidates = candidates.map(pair => ({ ...pair, id: hash({ input: pair.id, policy }) }));
   store.setMeta('relation_policy', policy);
   const known = new Set((store.projections.relationKeys(at) as { key: string }[]).map(row => row.key));
@@ -183,7 +176,7 @@ export async function relate(config: InstanceContext, store: Storage, options: {
     while (i < pending.length && batch.length < config.agent.maxBatchItems) {
       const candidate = pending[i]!;
       if (!active(candidate)) { i++; continue; }
-      const input = { pairs: [...batch, candidate].map(p => ({ id: p.id, texts: p.texts })) };
+      const input = relationInput([...batch,candidate]);
       if (JSON.stringify(input).length > config.agent.maxInputChars) {
         if (!batch.length) throw new Error('Relation pair exceeds input budget');
         break;
@@ -191,7 +184,8 @@ export async function relate(config: InstanceContext, store: Storage, options: {
       batch.push(candidate); i++;
     }
     if (!batch.length) continue;
-    const task = await fixedTask(store, agent, 'relations', { pairs: batch.map(p => ({ id: p.id, texts: p.texts })) }, options);
+    const items = batch.flatMap(pair => [pair.left.item, pair.right.item]).filter(item => item !== undefined);
+    const task = await fixedTask(store, agent, 'relations', relationInput(batch), { ...options, items });
     if (task.state === 'deferred') { deferred = true; break; }
     if (!task.output) continue;
     const output = task.output as { pairs: Verdict[] };

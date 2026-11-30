@@ -174,8 +174,8 @@ test('OpenCode uses fixed MCP tools for summaries and auxiliary tasks with repai
     assert.equal((await generateBatch(agent, input)).output.items.length, 1);
     const transcript = await generateTask(agent, 'transcript', { taskId: 'task', parts: [{ id: 'part', text: 'Fixed facts.' }], maxChars: 100 });
     assert.deepEqual(transcript.output, { taskId: 'task', inputIds: ['part'], facts: 'Fixed facts.' });
-    const relation = await generateTask(agent, 'relations', { pairs: [{ id: 'pair', texts: ['one', 'two'] }] });
-    assert.deepEqual(relation.output, { pairs: [{ id: 'pair', verdict: 'unrelated', reason: '', evidence: ['', ''] }] });
+    const relation = await generateTask(agent, 'relations', {articles:[{id:'a',text:'one'},{id:'b',text:'two'}],pairs:[{id:'pair',left:'a',right:'b'}]});
+    assert.deepEqual(relation.output, { pairs: [{ id: 'pair', verdict: 'unrelated' }] });
     const policy = JSON.parse(await readFile(join(transcript.directory, '.opencode/opencode.json'), 'utf8'));
     assert.equal(policy.mcp.servers.feedgarden.codemode, false);
     assert.deepEqual(policy.agents.feedgarden.permissions.map((rule: any) => [rule.action, rule.effect]), [['*', 'deny'], ['feedgarden_input', 'allow'], ['feedgarden_result', 'allow']]);

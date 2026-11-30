@@ -11,7 +11,7 @@ export { recoverContent, writeSite } from './projection/site.js';
 export { generateDirectory, adoptExportPublications, recoverExportPublications } from './projection/directory.js';
 export { parseFrontmatter } from './frontmatter.js';
 export { initializePublications } from './publications.js';
-export { candidatePairs, corePublicationIndex, corePublications, publication, publications, recommendationManifest, relate, relationRevision } from './relations.js';
+export { candidatePairs, relationInput, relationTerms, corePublications, publication, publications, recommendationManifest, relate, relationRevision } from './relations.js';
 export type { Publication } from './relations.js';
 export { previewRank, rankItems } from './selection/rank.js';
 export { candidatesFor, historicalWindow, orderCandidates, reconcileSelection, selectionDay } from './selection/select.js';

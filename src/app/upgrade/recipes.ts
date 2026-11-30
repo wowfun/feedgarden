@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { InstanceContext } from '../../instance/index.js';
 
 import { reportSkill, reportTaskSkill } from '../../agent/index.js';
-import { corePublicationIndex, summaryItem, summaryKey } from '../../content/index.js';
+import { summaryItem, summaryKey } from '../../content/index.js';
 import { atomicWrite } from '../../platform/files.js';
 import { hash } from '../../platform/hash.js';
 import type { Storage } from '../../storage/index.js';
@@ -40,14 +40,10 @@ export async function migrateRecipes(config: InstanceContext, store: Storage) {
   const reportHashes = new Map(
     await Promise.all(config.sources.map(async (s) => [s.id, hash(await reportSkill([s.id]))] as const)),
   );
-  const skills = {
-    transcript: await reportTaskSkill('transcript'),
-    relations: await reportTaskSkill('relations'),
-  };
+  const transcriptSkill = await reportTaskSkill('transcript');
   const rekeys = new Map<string, string>();
   let summaries = 0,
     tasks = 0,
-    relations = 0,
     unproven = 0;
   for (const row of store.maintenance.jobs()) {
     const data = JSON.parse(row.data),
@@ -89,7 +85,7 @@ export async function migrateRecipes(config: InstanceContext, store: Storage) {
       },
         after = {
           rebuild: store.meta('podcast_rebuild:' + JSON.stringify([row.source, row.id])) ?? '',
-          skill: skills.transcript,
+          skill: transcriptSkill,
         };
       if (
         identities.some(
@@ -105,10 +101,10 @@ export async function migrateRecipes(config: InstanceContext, store: Storage) {
     store.batches.rewriteJobs(JSON.stringify(jobs), row.id);
   }
   for (const row of store.tasks.list()) {
-    if (!(row.kind in skills)) continue;
-    const kind = row.kind as keyof typeof skills,
+    if (row.kind !== 'transcript') continue;
+    const kind = row.kind,
       input = JSON.parse(row.input),
-      suffix = { revision: 1, skill: skills[kind] },
+      suffix = { revision: 1, skill: transcriptSkill },
       key = hash({ kind, input, ...suffix });
     if (row.key === key) continue;
     if (!identities.some((identity) => hash({ kind, input, ...identity, ...suffix }) === row.key)) {
@@ -125,48 +121,8 @@ export async function migrateRecipes(config: InstanceContext, store: Storage) {
     store.tasks.rekey(key, row.key);
     tasks++;
   }
-  const policy = hash({ revision: 1, skill: skills.relations });
-  // Existing private snapshots and accepted bilingual records retain the old
-  // canonical text/date/URL hash. Export-directory changes do not enter it.
-  const retainedRelations = store.maintenance.relations();
-  const posts = retainedRelations.length ? corePublicationIndex(config, store) : undefined;
-  for (const row of retainedRelations) {
-    const output = JSON.parse(row.output),
-      oldPolicy = output.policy;
-    if (
-      oldPolicy !== policy &&
-      !identities.some(
-        (identity) => hash({ revision: 1, ...identity, skill: skills.relations }) === oldPolicy,
-      )
-    ) {
-      unproven++;
-      continue;
-    }
-    const evidenceAt = new Date(Date.parse(row.expires_at) - 1).toISOString();
-    if (
-      posts!.get(row.left_path, evidenceAt)?.hash !== row.left_hash ||
-      posts!.get(row.right_path, evidenceAt)?.hash !== row.right_hash
-    ) {
-      unproven++;
-      continue;
-    }
-    const key = hash({
-      input: hash({ paths: [row.left_path, row.right_path], hashes: [row.left_hash, row.right_hash] }),
-      policy,
-    });
-    if (key !== row.key)
-      store.maintenance.preserveRelation(
-        key,
-        row.left_path,
-        row.right_path,
-        row.left_hash,
-        row.right_hash,
-        JSON.stringify({ ...output, policy, migratedFrom: row.key }),
-        row.expires_at,
-      );
-    relations++;
-  }
-  store.setMeta('relation_policy', policy);
-  store.setMeta('semantic_upgrade', JSON.stringify({ summaries, tasks, relations, unproven }));
-  return { summaries, tasks, relations, unproven };
+  // Relation v2 uses different evidence and contracts: deliberately cold-cache it.
+  unproven += store.maintenance.relations().length;
+  store.setMeta('semantic_upgrade', JSON.stringify({ summaries, tasks, unproven }));
+  return { summaries, tasks, unproven };
 }

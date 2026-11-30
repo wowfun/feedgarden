@@ -7,8 +7,17 @@ import { dirname,join,resolve } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { fixedTask,pruneWorkspaces,resolveAgent,taskKey,type TaskGenerator } from '../../src/agent/index.js';
-import { candidatePairs,corePublicationIndex,publications,recommendationManifest,relate,relationRevision,transcriptChunks,transcriptStep,writeSite,type Publication } from '../../src/content/index.js';
+import { candidatePairs,corePublications,publications,recommendationManifest,relate,relationRevision,transcriptChunks,transcriptStep,writeSite,type Publication } from '../../src/content/index.js';
 import { validateTask } from '../../src/contracts/tasks.mjs';
+import { ArtifactError } from '../../src/contracts/topics.mjs';
+
+test('malformed relation input fails with an artifact error before use', () => {
+  for (const input of [null, {}, { articles: {}, pairs: [] }, { articles: [], pairs: {} },
+    { articles: [null], pairs: [] }, { articles: [{ id: 'a', text: 1 }], pairs: [] },
+    { articles: [], pairs: [null] }]) {
+    assert.throws(() => validateTask('relations', { pairs: [] }, input), ArtifactError);
+  }
+});
 import { agentRuntime,configuration } from '../../src/instance/index.js';
 import { hash } from '../../src/platform/hash.js';
 import { Http } from '../../src/platform/http/client.js';
@@ -55,7 +64,7 @@ test('minimum encoded transcript budgets terminate and retain escaped UTF-16 evi
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'feedgarden-new-'));
-  const config = testContext({ version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content') }, agent: { model: 'deepseek/deepseek-flash' }, sources: [{ id: 'podcast', name: 'Podcasts', intervalHours: 6, streams: [{ id: 'show', routes: [{ id: 'rss', kind: 'podcast-rss', podcastName: 'Show', url: 'https://example.test/feed' }] }] }] });
+  const config = testContext({ relations:{enabled:true}, version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content') }, agent: { model: 'deepseek/deepseek-flash' }, sources: [{ id: 'podcast', name: 'Podcasts', intervalHours: 6, streams: [{ id: 'show', routes: [{ id: 'rss', kind: 'podcast-rss', podcastName: 'Show', url: 'https://example.test/feed' }] }] }] });
   config.feed.topics=join(root,'topics.json');await writeFile(config.feed.topics,JSON.stringify({version:1,topics:[]}));
   const store = new Store(config.paths.database);initializeInstance(store,config);
   return { config, store, root, cleanup: async () => { store.close(); await rm(root, { recursive: true, force: true }); } };
@@ -92,21 +101,14 @@ test('auxiliary retention prunes owned accepted and failed tasks while preservin
   } finally { await f.cleanup(); }
 });
 
-test('publication index parses retained markdown once for multiple evidence dates', async () => {
+test('core relation evidence includes only recent archived posts and skips binary files', async () => {
   const f = await fixture();
   try {
     f.store.statement('INSERT INTO feed_archive_files VALUES(?,?)').run('a.md', Buffer.from(`---\npublish: true\ncontent_type: post\ntitle: One\ndate: ${at}\n---\nEvidence`));
     f.store.statement('INSERT INTO feed_archive_files VALUES(?,?)').run('large.bin', Buffer.alloc(1024 * 1024));
-    let scans = 0;
-    const original = f.store.projections.archiveMarkdown;
-    f.store.projections.archiveMarkdown = () => { scans++; return original(); };
-    const index = corePublicationIndex(f.config, f.store);
-    for (let i = 0; i < 100; i++) {
-      assert.ok(index.get('a.md', new Date(Date.parse(at) + i * 1000).toISOString()));
-      assert.equal(index.get('a.md', '2026-10-20T00:00:00Z'), undefined);
-    }
-    assert.equal(scans, 1);
-    assert.deepEqual([...original()].map(row => row.path), ['a.md']);
+    assert.deepEqual(corePublications(f.config, f.store, at).map(post => post.path), ['a.md']);
+    assert.deepEqual(corePublications(f.config, f.store, '2026-10-20T00:00:00Z'), []);
+    assert.deepEqual([...f.store.projections.archiveMarkdown()].map(row => row.path), ['a.md']);
   } finally { await f.cleanup(); }
 });
 
@@ -126,7 +128,22 @@ test('relation-only changes atomically update the manifest without replacing pag
     assert.equal(await writeSite(f.config, f.store), false);
     assert.equal((await stat(page)).mtimeMs, old.getTime());
     assert.equal(JSON.parse(await readFile(join(f.config.feed.directory, '_recommendations.json'), 'utf8')).items['a.md'][0].path, 'b.md');
+    const manifestPath=join(f.config.feed.directory,'_recommendations.json');
+    const savedManifest=await readFile(manifestPath,'utf8');
+    await utimes(manifestPath,old,old);
+    f.config.relations.enabled=false;
+    assert.equal(await writeSite(f.config,f.store),false);
+    assert.equal(await readFile(manifestPath,'utf8'),savedManifest);
+    assert.equal((await stat(manifestPath)).mtimeMs,old.getTime(),'disabling analysis does not rewrite existing recommendations');
+    assert.equal((await stat(page)).mtimeMs,old.getTime());
+    assert.equal(f.store.projections.relationKeys(at).length,1,'disabling keeps valid judgments');
+    f.config.relations.enabled=true;
+    assert.equal(await writeSite(f.config,f.store),false);
+    assert.equal(JSON.parse(await readFile(join(f.config.feed.directory,'_recommendations.json'),'utf8')).items['a.md'][0].path,'b.md');
     t.mock.timers.tick(73 * 3600_000);
+    const beforeCleanup=relationRevision(f.store);
+    await f.store.retention.sweep('2000-01-01T00:00:00Z',new Date().toISOString());
+    assert.notEqual(relationRevision(f.store),beforeCleanup);
     assert.equal(await writeSite(f.config, f.store), false);
     assert.deepEqual(JSON.parse(await readFile(join(f.config.feed.directory, '_recommendations.json'), 'utf8')).items, {});
     assert.equal((await stat(page)).mtimeMs, old.getTime());
@@ -146,7 +163,7 @@ test('retrying a pruned failed auxiliary task creates a new owned workspace and 
     const result = await fixedTask(f.store, agentRuntime(f.config), 'transcript', input, { retryFailed: true, generator: async (_a, _k, value, _r, directory) => {
       assert.ok(directory, 'a pruned task must not write into the current working directory');
       assert.equal(dirname(directory!), resolve(f.config.paths.agents));
-      assert.deepEqual(JSON.parse(await readFile(join(directory!, '.feedgarden-workspace.json'), 'utf8')), { version: 1, task: key });
+      assert.deepEqual(JSON.parse(await readFile(join(directory!, '.feedgarden-workspace.json'), 'utf8')), { version: 1, pid:process.pid, task: key });
       assert.deepEqual(value, input);
       return { output: { taskId: input.taskId, inputIds: ['part'], facts: 'Evidence' }, directory: directory!, usage: [], events: [] };
     } });
@@ -396,34 +413,12 @@ test('relation recall discards incidental bigrams and retains specific release f
   assert.equal(candidatePairs([launch, followup]).length, 1);
 });
 
-test('indexed recall preserves exhaustive overlap scores, top-eight ties, URL exclusions and pair order', () => {
-  const posts: Publication[] = Array.from({ length: 45 }, (_, i) => {
-    const text = ['Atlas Model One release', '团队公布模型评测结果', 'INFERENCE: engine throughput', 'Café Kelvin open weights'][i % 4]! + ' ' + String(i % 7);
-    return { path: `article-${String(i).padStart(2, '0')}.md`, title: text, text: text + ' https://example.test/ignored/', date: Date.parse(at) - (i % 5) * 3600_000, url: 'https://example.test/' + (i < 2 ? 'same' : i), hash: hash(text + i) };
-  });
-  const grams = (post: Publication) => {
-    const chars = [...(post.title + ' ' + post.text.slice(0, 600)).normalize('NFKC').toLowerCase().replace(/https?:\/\/\S+/g, '').replace(/[^\p{L}\p{N}]/gu, '')];
-    return new Set(chars.slice(1).map((c, i) => chars[i]! + c));
-  };
-  const expected = new Map<string, { id: string; paths: string[]; score: number; date: number }>();
-  for (const source of posts) {
-    const a = grams(source);
-    const exhaustive = posts.filter(target => target.path !== source.path && (!source.url || target.url !== source.url)).map(target => {
-      const b = grams(target), common = [...a].filter(gram => b.has(gram)).length;
-      return { target, common, score: common / Math.max(1, Math.min(a.size, b.size)) };
-    }).filter(pair => pair.common >= 3 && pair.score >= 0.01)
-      .sort((a, b) => b.score - a.score || b.target.date - a.target.date || a.target.path.localeCompare(b.target.path)).slice(0, 8);
-    for (const { target, score } of exhaustive) {
-      const sides = [source, target].sort((a, b) => a.path.localeCompare(b.path)), paths = sides.map(p => p.path);
-      const id = hash({ paths, hashes: sides.map(p => p.hash) });
-      expected.set(id, { id, paths, score, date: Math.max(source.date, target.date) });
-    }
-  }
-  const ordered = [...expected.values()].sort((a, b) => b.score - a.score || b.date - a.date || a.id.localeCompare(b.id));
-  for (const input of [posts, posts.toReversed()]) {
-    const actual = candidatePairs(input).map(p => ({ id: p.id, paths: [p.left.path, p.right.path], score: p.score, date: Math.max(p.left.date, p.right.date) }));
-    assert.deepEqual(actual, ordered);
-  }
+test('mutual top-three is deterministic and caps both inbound and outbound degrees', () => {
+  const posts:Publication[]=Array.from({length:20},(_,i)=>({path:`p${i}.md`,title:'Atlas Model One release',text:'Atlas Model One release with open weights.',date:Date.parse(at)-i,url:'https://example.test/'+i,hash:hash(i)}));
+  const pairs=candidatePairs(posts),degrees=new Map<string,number>();
+  for(const pair of pairs)for(const post of [pair.left,pair.right])degrees.set(post.path,(degrees.get(post.path)??0)+1);
+  assert.ok([...degrees.values()].every(n=>n<=3));assert.ok(pairs.length<=posts.length*1.5);
+  assert.deepEqual(candidatePairs(posts.toReversed()),pairs);
 });
 
 test('an unsatisfiable derived transcript note budget fails before model work',async()=>{
@@ -450,7 +445,7 @@ test('relations use the public archive, require paired evidence and expire on bo
     const posts = await publications(f.config.feed.directory, at); assert.equal(posts.length, 2); assert.equal(candidatePairs(posts).length, 1);
     let calls = 0;
     const generator: TaskGenerator = async (_a, _k, value, _r, directory) => {
-      calls++; const input = value as { pairs: { id: string; texts: [string, string] }[] };
+      calls++; const input = value as { articles:{id:string;text:string}[]; pairs: { id: string; left:string;right:string }[] };
       return { output: { pairs: input.pairs.map(p => ({ id: p.id, verdict: 'direct-followup', reason: 'Review of the specific release', evidence: ['Atlas released Model One.', 'Atlas released Model One.'] })) }, directory: directory!, usage: [], events: [] };
     };
     await snapshotPublications(f.config,f.store);
@@ -483,7 +478,7 @@ test('relations use the public archive, require paired evidence and expire on bo
     assert.deepEqual((await recommendationManifest(f.config.feed.directory, f.store, '2026-10-16T13:00:00.000Z')).items, {});
     await writeFile(join(f.config.feed.directory, 'b.md'), article('Unrelated', '2026-10-13T13:00:00Z'));
     assert.deepEqual((await recommendationManifest(f.config.feed.directory, f.store, at)).items, {});
-    assert.throws(() => validateTask('relations', { pairs: [{ id: 'one', verdict: 'same-event', reason: 'claim', evidence: ['invented', 'invented'] }] }, { pairs: [{ id: 'one', texts: ['left', 'right'] }] }));
+    assert.throws(() => validateTask('relations', { pairs: [{ id: 'one', verdict: 'same-event', reason: 'claim', evidence: ['invented', 'invented'] }] }, {articles:[{id:'a',text:'left'},{id:'b',text:'right'}],pairs:[{id:'one',left:'a',right:'b'}]}));
   } finally { await f.cleanup(); }
 });
 
@@ -496,10 +491,10 @@ test('a limited relation budget reaches strong coverage before newer weak matche
     const evidence = 'Atlas released Model One with open weights.';
     await writeFile(join(f.config.feed.directory, 'a.md'), article('Atlas launch', '2026-10-15T09:00:00Z', evidence));
     await writeFile(join(f.config.feed.directory, 'b.md'), article('Atlas launch review', '2026-10-15T10:00:00Z', evidence));
-    await writeFile(join(f.config.feed.directory, 'new.md'), article('Growing plants', '2026-10-15T11:00:00Z', 'The garden needs water and sunlight every day.'));
+    await writeFile(join(f.config.feed.directory, 'new.md'), article('Atlas reference', '2026-10-15T11:00:00Z', evidence + ' Documentation API examples cover deployment.'));
     const generator: TaskGenerator = async (_a, _k, value, _r, directory) => {
-      const input = value as { pairs: { id: string; texts: string[] }[] };
-      assert.ok(input.pairs[0]!.texts.every(text => text.includes(evidence)));
+      const input = value as { articles:{id:string;text:string}[]; pairs: { id: string; left:string;right:string }[] };
+      assert.ok(input.articles.every(article => article.text.includes(evidence)));
       return { output: { pairs: input.pairs.map(p => ({ id: p.id, verdict: 'direct-followup', reason: 'Review of this release', evidence: [evidence, evidence] })) }, directory: directory!, usage: [], events: [] };
     };
     await snapshotPublications(f.config,f.store);
@@ -507,4 +502,18 @@ test('a limited relation budget reaches strong coverage before newer weak matche
     assert.equal(result.judged, 1); assert.equal(result.deferred, true);
     assert.equal((await recommendationManifest(f.config.feed.directory, f.store, at)).items['a.md']?.[0]?.path, 'b.md');
   } finally { await f.cleanup(); }
+});
+
+
+test('disabled relations skip discovery, routing and writes even with eligible articles',async()=>{
+ const f=await fixture();try{
+  await mkdir(f.config.feed.directory);
+  for(const name of ['a','b'])await writeFile(join(f.config.feed.directory,name+'.md'),`---\npublish: true\ncontent_type: post\ntitle: Atlas release\ndate: ${at}\n---\nAtlas released Model One.`);
+  await snapshotPublications(f.config,f.store);
+  const before=f.store.totalChanges();
+  f.store.projections.acceptedPage=()=>{throw new Error('Discovery must be skipped');};
+  const disabled={...f.config,relations:{enabled:false}};
+  assert.deepEqual(await relate(disabled,f.store,{at,modelRoute:async()=>{throw new Error('No route');},resolveAgent:async()=>{throw new Error('No probe');},generator:async()=>{throw new Error('No call');}}),{candidates:0,judged:0,pending:0,deferred:false,skipped:'disabled'});
+  assert.equal(f.store.totalChanges(),before);
+ }finally{await f.cleanup();}
 });

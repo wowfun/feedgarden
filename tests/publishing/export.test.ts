@@ -9,6 +9,7 @@ import test from 'node:test';
 import type { AcceptedItem } from '../../src/contracts/content.js';
 import { targetSchema } from '../../src/contracts/configuration.js';
 import { exportTarget } from '../../src/publishing/index.js';
+import { publication } from '../../src/content/index.js';
 import { writeProjection } from '../../src/app/projection.js';
 import { testContext } from '../support/context.js';
 import { TestDatabase } from '../support/database.js';
@@ -239,4 +240,22 @@ test('a current unique identity takes precedence over an older identity at the s
     assert.match(await readFile(join(f.content, path), 'utf8'), /feed_source_id: "b"/);
     await assert.rejects(readFile(join(f.content, 'one/2026-10/31/item-8.md')), { code: 'ENOENT' });
   } finally { await f.cleanup(); }
+});
+
+
+test('disabled relation analysis preserves cached automatic cards and manual related links on export',async()=>{
+ const f=await fixture();try{
+  const now=new Date().toISOString();
+  const body=(id:string)=>`---\npublish: true\ncontent_type: post\ntitle: Atlas release\ndate: ${now}\nsource_url: https://example.test/${id}\nrelated: [manual.md]\n---\nAtlas released Model One.`;
+  for(const id of ['a','b'])await f.put(id+'.md',body(id));
+  const left=publication('a.md',body('a'))!,right=publication('b.md',body('b'))!;
+  f.store.setMeta('relation_policy','fixture');f.store.replaceRelations([{key:'pair',leftPath:'a.md',rightPath:'b.md',leftHash:left.hash,rightHash:right.hash,output:JSON.stringify({verdict:'same-event',policy:'fixture'}),expiresAt:new Date(Date.now()+3600000).toISOString()}]);
+  const enabled={...f.config,relations:{enabled:true}};
+  await exportTarget(enabled,f.store,f.target);assert.equal(JSON.parse(await readFile(join(f.content,'_recommendations.json'),'utf8')).items['a.md'][0].path,'b.md');
+  const savedManifest=await readFile(join(f.content,'_recommendations.json'),'utf8');
+  await exportTarget(f.config,f.store,f.target);
+  assert.equal(await readFile(join(f.content,'_recommendations.json'),'utf8'),savedManifest);
+  assert.match(await readFile(join(f.content,'a.md'),'utf8'),/related: \[manual.md\]/);
+  assert.equal(f.store.projections.relationKeys(now).length,1);
+ }finally{await f.cleanup();}
 });

@@ -25,7 +25,7 @@ createInterface({input:process.stdin}).on('line', line => {
  if(id==='permission-probe' && message.result){
    if(message.result.outcome.outcome!=='cancelled') process.exit(8);
    const input=JSON.parse(readFileSync('input.json','utf8'));
-   writeFileSync('result.json',JSON.stringify(input.parts ? {taskId:input.taskId,inputIds:input.parts.map(p=>p.id),facts:'Fixed facts.'} : input.pairs ? {pairs:input.pairs.map(p=>({id:p.id,verdict:'unrelated',reason:'',evidence:['','']}))} : {contractVersion:2,newTopics:[],items:input.items.map(item=>({source:item.source,id:item.id,topics:['coding'],en:{title:item.title,summary:''},'zh-CN':{title:'中文标题',summary:''}}))}));
+   writeFileSync('result.json',JSON.stringify(input.parts ? {taskId:input.taskId,inputIds:input.parts.map(p=>p.id),facts:'Fixed facts.'} : input.pairs ? {pairs:input.pairs.map(p=>({id:p.id,verdict:'unrelated'}))} : {contractVersion:2,newTopics:[],items:input.items.map(item=>({source:item.source,id:item.id,topics:['coding'],en:{title:item.title,summary:''},'zh-CN':{title:'中文标题',summary:''}}))}));
    send({id:pending,result:{stopReason:mode==='refusal'?'refusal':'end_turn'}});return;
  }
  if(method==='initialize') send({id,result:{protocolVersion:1,agentCapabilities:{},agentInfo:{name:'deepseek-harness-acp',version:'0.0.1'}}});
@@ -155,7 +155,7 @@ test('DSH ACP validates transcript and relation artifacts through the shared tas
     const command = join(root, 'success.mjs'); await writeFile(command, peer, { mode: 0o700 });
     const config = { ...configSchema.shape.agent.parse({ backend: 'dsh', command, model: 'deepseek/deepseek-flash', effort: 'off'}), runtimeDirectory: root };
     assert.deepEqual((await generateTask(config, 'transcript', { taskId: 'task', parts: [{ id: 'part', text: 'Fixed facts.' }], maxChars: 100 })).output, { taskId: 'task', inputIds: ['part'], facts: 'Fixed facts.' });
-    assert.deepEqual((await generateTask(config, 'relations', { pairs: [{ id: 'pair', texts: ['one', 'two'] }] })).output, { pairs: [{ id: 'pair', verdict: 'unrelated', reason: '', evidence: ['', ''] }] });
+    assert.deepEqual((await generateTask(config, 'relations', { articles:[{id:'a',text:'one'},{id:'b',text:'two'}], pairs: [{ id:'pair',left:'a',right:'b' }] })).output, { pairs: [{ id: 'pair', verdict: 'unrelated' }] });
   } finally {
     if (previous === undefined) delete process.env.FEEDGARDEN_AGENT_API_KEY; else process.env.FEEDGARDEN_AGENT_API_KEY = previous;
     await rm(root, { recursive: true, force: true });

@@ -220,6 +220,7 @@ async function withModelWork(command: 'process' | 'relate', runTest: (config: Re
     const file = join(root, 'feedgarden.jsonc');
     await editConfig(file, ['sources'], context(root).sources);
     await editConfig(file, ['agent'], context(root).agent);
+    if (command === 'relate') await editConfig(file, ['relations', 'enabled'], true);
     const { config } = loadInstance({ workspace: root });
     process.env.FEEDGARDEN_PEER_CONFIG = join(root, 'catalog.json');
     const at = new Date().toISOString();

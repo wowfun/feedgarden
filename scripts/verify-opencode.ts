@@ -86,8 +86,8 @@ try {
   assert.deepEqual(batch.output, artifact);
   artifact = { taskId: 'transcript', inputIds: ['part'], facts: 'Fixed facts.' };
   assert.deepEqual((await generateTask(resolved, 'transcript', { taskId: 'transcript', parts: [{ id: 'part', text: 'Fixed facts.' }], maxChars: 100 })).output, artifact);
-  artifact = { pairs: [{ id: 'pair', verdict: 'unrelated', reason: '', evidence: ['', ''] }] };
-  assert.deepEqual((await generateTask(resolved, 'relations', { pairs: [{ id: 'pair', texts: ['One', 'Two'] }] })).output, artifact);
+  artifact = { pairs: [{ id: 'pair', verdict: 'unrelated' }] };
+  assert.deepEqual((await generateTask(resolved, 'relations', { articles:[{id:'a',text:'One'},{id:'b',text:'Two'}], pairs: [{ id:'pair',left:'a',right:'b' }] })).output, artifact);
   assert.equal(await stat(forbidden).catch(() => undefined), undefined);
   assert.ok(requests.some(request => request.rejected), 'a hallucinated forbidden tool must be rejected');
   const evidence = { status: 'passed', execution: resolved.execution, tasks: ['summary', 'transcript', 'relations'], requests, mcpDelayMs, forbiddenToolRejected: true, probeSessionsRetained: 0, paidCalls: 0 };

@@ -84,6 +84,7 @@ async function checkConsumer(tarball, skillFiles, packed) {
   assert.equal(setup.result.dataDir, join(env.XDG_DATA_HOME,'feedgarden'));
   const configFile = setup.result.configFile;
   const config = JSON.parse(await readFile(configFile, 'utf8'));
+  assert.deepEqual(config.relations, {enabled:false});
   config.sources = [];
   await writeFile(configFile, JSON.stringify(config));
   assert.equal(cli('doctor').state, 'completed');

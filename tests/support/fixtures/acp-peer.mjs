@@ -71,7 +71,7 @@ reader.on('line', async line => {
       const { input } = JSON.parse(fixed.content[0].text);
       const task = server.command[3];
       const artifact = task === 'transcript' ? { taskId: input.taskId, inputIds: input.parts.map(part => part.id), facts: 'Fixed facts.' }
-        : task === 'relations' ? { pairs: input.pairs.map(pair => ({ id: pair.id, verdict: 'unrelated', reason: '', evidence: ['', ''] })) }
+        : task === 'relations' ? { pairs: input.pairs.map(pair => ({ id: pair.id, verdict: 'unrelated' })) }
         : { contractVersion: 2, newTopics: [], items: input.items.map(item => ({ source: item.source, id: item.id, topics: ['coding'], en: { title: item.title, summary: item.text }, 'zh-CN': { title: '中文标题', summary: item.text ? '提供的事实。' : '' } })) };
       if (process.argv.includes('--repair')) {
         const invalid = await mcp.callTool({ name: 'result', arguments: { ...artifact, path: '../outside' } });

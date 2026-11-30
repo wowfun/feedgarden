@@ -28,7 +28,7 @@ const generator: Generator = async (_agent, input, _repair, directory) => ({ dir
 
 test('model routing changes preserve accepted semantic recipes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'feedgarden-agent-identity-'));
-  const config = testContext({ version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content'), topics: join(root, 'topics.json') }, agent: {  }, sources: ['one', 'two'].map(id => ({ id, name: id, intervalHours: 1, streams: [{ id: 'main', routes: [{ id: 'feed', kind: 'feed' }] }] })) });
+  const config = testContext({ relations:{enabled:true}, version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content'), topics: join(root, 'topics.json') }, agent: {  }, sources: ['one', 'two'].map(id => ({ id, name: id, intervalHours: 1, streams: [{ id: 'main', routes: [{ id: 'feed', kind: 'feed' }] }] })) });
   await writeFile(config.feed.topics, JSON.stringify({ version: 1, topics: [{ id: 'coding', name: { en: 'Coding', 'zh-CN': '编程' }, description: 'Tools', aliases: [], deprecated: false }] }));
   const store = new Store(config.paths.database);
   let defaults = { model: 'fixture/one', effort: 'low', configurationHash: 'first', version: '2.0.31' }, resolves = 0;
@@ -62,7 +62,7 @@ test('model routing changes preserve accepted semantic recipes', async () => {
 
     await mkdir(config.feed.directory);
     for (const side of ['a', 'b']) await writeFile(join(config.feed.directory, side + '.md'), `---\npublish: true\ncontent_type: post\ntitle: Atlas release\ndate: ${at}\nsource_url: https://example.test/${side}\n---\nAtlas released Model One with open weights.\n`);
-    const relationGenerator = async (_a: unknown, _kind: unknown, value: any, _repair: unknown, directory: string | undefined) => ({ output: { pairs: value.pairs.map((pair: any) => ({ id: pair.id, verdict: 'unrelated', reason: '', evidence: ['', ''] })) }, directory: directory!, usage: [], events: [] });
+    const relationGenerator = async (_a: unknown, _kind: unknown, value: any, _repair: unknown, directory: string | undefined) => ({ output: { pairs: value.pairs.map((pair: any) => ({ id: pair.id, verdict: 'unrelated' })) }, directory: directory!, usage: [], events: [] });
     const relations = async () => { await snapshotPublications(config,store); return relate(config, store, { resolveAgent: resolver, generator: relationGenerator, at }); };
     assert.ok((await relations()).judged > 0); assert.equal((await relations()).judged, 0);
     config.agent = { ...config.agent, backend: 'opencode' };
@@ -108,7 +108,7 @@ test('injected generators preserve an already resolved native execution identity
 
 async function planningFixture() {
   const root = await mkdtemp(join(tmpdir(), 'feedgarden-agent-planning-'));
-  const config = testContext({ version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content'), topics: join(root, 'topics.json') }, agent: { model: 'fixture/one' }, sources: ['one', 'two'].map(id => ({ id, name: id, intervalHours: 1, streams: [{ id: 'main', routes: [{ id: 'feed', kind: 'feed' }] }] })) });
+  const config = testContext({ relations:{enabled:true}, version:3,instanceId:'00000000-0000-4000-8000-000000000001', storage: { dataDir: root }, feed: { directory: join(root, 'content'), topics: join(root, 'topics.json') }, agent: { model: 'fixture/one' }, sources: ['one', 'two'].map(id => ({ id, name: id, intervalHours: 1, streams: [{ id: 'main', routes: [{ id: 'feed', kind: 'feed' }] }] })) });
   await writeFile(config.feed.topics, JSON.stringify({ version: 1, topics: [{ id: 'coding', name: { en: 'Coding', 'zh-CN': '编程' }, description: 'Tools', aliases: [], deprecated: false }] }));
   const store = new Store(config.paths.database);
   store.setMeta('cutoff', '1970-01-01T00:00:00.000Z');
@@ -157,7 +157,9 @@ test('relation planning skips probes when no candidate pair exists', async () =>
   try {
     const resolver: AgentResolver = async () => { throw new Error('No candidates need resolution'); };
     await snapshotPublications(f.config,f.store);
+    f.store.setMeta('relation_policy', 'saved-policy');
     assert.deepEqual(await relate(f.config, f.store, { resolveAgent: resolver, at }), { candidates: 0, judged: 0, pending: 0, deferred: false });
+    assert.equal(f.store.meta('relation_policy'), 'saved-policy');
   } finally { await f.cleanup(); }
 });
 

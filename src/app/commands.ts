@@ -111,7 +111,7 @@ export const commands = [
   },
   {
     path: 'relate',
-    summary: 'Generate bounded relationships between recent accepted items.',
+    summary: 'Generate bounded relationships between recent accepted items when relations.enabled=true.',
     detach: true,
     options: ['retry-failed', 'detach'],
   },

@@ -108,7 +108,7 @@ test('explicit upgrade preserves custom-root data, cutoff and pending task recov
   }
 });
 
-test('upgrade reuses proven summaries, pending artifacts, numbering and relation verdicts without paid calls', async () => {
+test('upgrade reuses proven summaries, pending artifacts, numbering without paid calls and leaves old relation verdicts unproven', async () => {
   const root = await mkdtemp(join(tmpdir(), 'fdg-upgrade-evidence-')),
     oldRoot = join(root, 'legacy'),
     content = join(root, 'content');
@@ -257,18 +257,9 @@ test('upgrade reuses proven summaries, pending artifacts, numbering and relation
       });
       assert.equal(task.state, 'accepted');
       assert.equal(task.performed, false);
-      const nextPolicy = hash({ revision: 1, skill: await reportTaskSkill('relations') }),
-        pair = store
-          .statement('SELECT * FROM feed_relation_pairs WHERE key=?')
-          .get(hash({ input: pairInput, policy: nextPolicy }));
-      assert.equal(pair.expires_at, expiry);
-      assert.deepEqual(JSON.parse(pair.output).execution, identity);
-      const recommendations = await recommendationManifest(
-        corePublications(loaded.config, store, at),
-        store,
-        at,
-      );
-      assert.equal(recommendations.items['a.md']?.[0]?.path, 'b.md');
+      const nextPolicy = hash({ revision: 2, skill: await reportTaskSkill('relations') });
+      assert.equal(store.statement('SELECT * FROM feed_relation_pairs WHERE key=?').get(hash({input:pairInput,policy:nextPolicy})),undefined);
+      assert.equal(store.meta('relation_policy'),undefined,'new policy is set by relate, never by a legacy rekey');
       const result = await summarize(
         loaded.config,
         store,

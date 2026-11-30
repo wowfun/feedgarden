@@ -73,6 +73,7 @@ test('read commands do not initialize a missing workspace', async () => {
 for(const fault of ['summary','relations'] as const) test(`${fault} configuration failures return partial envelopes and render healthy sources`,async()=>{
   const f=await fixture();
   try {
+    if(fault==='relations') await editConfig(f.paths.configFile,['relations'],{enabled:true});
     await editConfig(f.paths.configFile,['agent'],{command:resolve('tests/support/fixtures/acp-peer.mjs'),model:fault==='relations'?'missing/model':'fixture/other'});
     await editConfig(f.paths.configFile,['sources'],['one','two'].map(id=>({id,name:id,intervalHours:1,processAfter:'00:00',agent:{model:fault==='summary'&&id==='one'?'missing/model':'fixture/other'},streams:[{id:'main',routes:[{id:'rss',kind:'feed'}]}]})));
     const {config}=loadInstance({workspace:f.root}),store=openInstance(config),at=new Date().toISOString();
@@ -245,4 +246,17 @@ test('keyset cursors retain their first-page ceiling while a WAL reader sees lat
     writer.close();
     await f.cleanup();
   }
+});
+
+
+test('relate CLI is disabled by default without discovering or starting an agent',async()=>{
+ const f=await fixture();try{
+  await editConfig(f.paths.configFile,['agent','command'],join(f.root,'missing-opencode'));
+  const result=await invoke('relate','--workspace',f.root);
+  assert.equal(result.code,0,JSON.stringify(result.json));assert.equal(result.json.state,'completed');
+  assert.deepEqual(result.json.result.relations,{candidates:0,judged:0,pending:0,deferred:false,skipped:'disabled'});
+  assert.equal(result.json.result.freeModels,undefined);
+  const reader=openInstance(loadInstance({workspace:f.root}).config,true);
+  try{assert.equal(reader.statement('SELECT count(*) n FROM agent_calls').get().n,0);}finally{reader.close();}
+ }finally{await f.cleanup();}
 });

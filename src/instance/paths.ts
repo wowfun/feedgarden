@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { FdgError } from '../contracts/errors.js';
@@ -21,61 +20,22 @@ export function userPaths(
     platform?: string;
     env?: NodeJS.ProcessEnv;
     home?: string;
-    knownFolder?: (name: string) => string;
   } = {},
 ): InstancePaths {
   const platform = options.platform ?? process.platform,
     env = options.env ?? process.env,
     home = options.home ?? homedir();
-  if (platform === 'win32') {
-    const known =
-      options.knownFolder ??
-      ((name: string) =>
-        execFileSync(
-          'powershell.exe',
-          [
-            '-NoLogo',
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            '[Environment]::GetFolderPath("' + name + '")',
-          ],
-          { encoding: 'utf8', windowsHide: true, timeout: 10000 },
-        ).trim());
-    const absolute = (value: string | undefined): value is string =>
-      !!value && /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(value);
-    const folder = (key: string, name: string) => {
-      let value = env[key];
-      if (!absolute(value)) {
-        try {
-          value = known(name);
-        } catch {
-          value = '';
-        }
-      }
-      if (!absolute(value))
-        throw new FdgError('DIRECTORY_UNAVAILABLE', 'Cannot resolve Windows known folder: ' + name);
-      return value;
-    };
-    const configDir = win32.join(folder('APPDATA', 'ApplicationData'), 'Feedgarden'),
-      local = win32.join(folder('LOCALAPPDATA', 'LocalApplicationData'), 'Feedgarden');
-    return {
-      configDir,
-      configFile: win32.join(configDir, 'feedgarden.jsonc'),
-      dataDir: win32.join(local, 'Data'),
-      stateDir: win32.join(local, 'State'),
-      cacheDir: win32.join(local, 'Cache'),
-    };
-  }
-  const xdg = (key: string, fallback: string) =>
-    posix.join(
-      env[key] && posix.isAbsolute(env[key]!) ? env[key]! : posix.join(home, fallback),
-      'feedgarden',
-    );
+  const path = platform === 'win32' ? win32 : posix;
+  // Windows rooted paths (\foo, /foo) depend on the current drive.
+  const absolute = (value: string) => platform === 'win32'
+    ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))/i.test(value) && !/^[\\/]{2}[?.][\\/]/.test(value)
+    : posix.isAbsolute(value);
+  const xdg = (key: string, fallback: string) => path.join(
+    env[key] && absolute(env[key]!) ? env[key]! : path.join(home, fallback), 'feedgarden');
   const configDir = xdg('XDG_CONFIG_HOME', '.config');
   return {
     configDir,
-    configFile: posix.join(configDir, 'feedgarden.jsonc'),
+    configFile: path.join(configDir, 'feedgarden.jsonc'),
     dataDir: xdg('XDG_DATA_HOME', '.local/share'),
     stateDir: xdg('XDG_STATE_HOME', '.local/state'),
     cacheDir: xdg('XDG_CACHE_HOME', '.cache'),
@@ -89,14 +49,7 @@ export function instancePaths(selection: Selection = {}, storage?: { dataDir?: s
     const configFile = selection.config
       ? resolve(selection.config)
       : join(resolve(selection.workspace!), 'feedgarden.jsonc');
-    let standard: InstancePaths | undefined;
-    if (selection.config) {
-      try {
-        standard = userPaths();
-      } catch (error) {
-        if (!(error instanceof FdgError && error.code === 'DIRECTORY_UNAVAILABLE')) throw error;
-      }
-    }
+    const standard = selection.config ? userPaths() : undefined;
     if (standard && resolve(standard.configFile) === configFile) paths = standard;
     else {
       const configDir = dirname(configFile),

@@ -29,22 +29,17 @@ test('XDG defaults, absolute overrides and relative variables follow the specifi
   assert.equal(paths.dataDir, '/data/feedgarden');
   assert.equal(paths.cacheDir, '/cache/feedgarden');
 });
-test('Windows uses valid known folders, never guesses USERPROFILE', () => {
-  const calls: string[] = [];
-  const paths = userPaths({
-    platform: 'win32',
-    env: { APPDATA: 'relative', LOCALAPPDATA: 'D:\\Local', USERPROFILE: 'Z:\\Wrong' },
-    knownFolder: (name) => {
-      calls.push(name);
-      return 'C:\\Roaming';
-    },
-  });
-  assert.equal(paths.configDir, 'C:\\Roaming\\Feedgarden');
-  assert.equal(paths.dataDir, 'D:\\Local\\Feedgarden\\Data');
-  assert.deepEqual(calls, ['ApplicationData']);
-  assert.throws(() => userPaths({ platform: 'win32', env: {}, knownFolder: () => '' }), /known folder/);
-  assert.throws(() => userPaths({ platform: 'win32', env: {APPDATA:'\\relative-to-drive',LOCALAPPDATA:'C:relative'}, knownFolder: () => '' }), /known folder/);
+test('Windows follows XDG with fully qualified drive and UNC paths only', () => {
+  for(const value of ['', 'relative', '/tmp/x', String.raw`\rooted`, 'C:relative']) {
+    const paths=userPaths({platform:'win32',home:String.raw`C:\Users\a`,env:{XDG_CONFIG_HOME:value,APPDATA:String.raw`D:\Ignored`}});
+    assert.equal(paths.configDir,String.raw`C:\Users\a\.config\feedgarden`);
+  }
+  const paths=userPaths({platform:'win32',home:String.raw`\\server\share\user`,env:{XDG_DATA_HOME:'D:/data',XDG_CACHE_HOME:String.raw`\\server\cache\user`}});
+  assert.equal(paths.configDir,String.raw`\\server\share\user\.config\feedgarden`);
+  assert.equal(paths.dataDir,String.raw`D:\data\feedgarden`);
+  assert.equal(paths.cacheDir,String.raw`\\server\cache\user\feedgarden`);
 });
+
 test('workspace resolution does not create files and overrides are config-relative', async () => {
   const root = await mkdtemp(join(tmpdir(), 'fdg-paths-'));
   try {

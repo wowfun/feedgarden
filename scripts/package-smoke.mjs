@@ -80,6 +80,8 @@ async function checkConsumer(tarball, skillFiles, packed) {
   // Exercise the public command through a fresh pnpm dlx installation.
   const setup = execCli('setup');
   assert.equal(setup.state, 'completed');
+  assert.equal(setup.result.configDir, join(env.XDG_CONFIG_HOME,'feedgarden'));
+  assert.equal(setup.result.dataDir, join(env.XDG_DATA_HOME,'feedgarden'));
   const configFile = setup.result.configFile;
   const config = JSON.parse(await readFile(configFile, 'utf8'));
   config.sources = [];

@@ -5,7 +5,7 @@ Feedgarden has an installable CLI core and an optional Jekyll UI. The two TypeSc
 | Module | Owns |
 | --- | --- |
 | `app/` | Command parsing and validation, output envelopes, setup/upgrade, processing use cases and checkpoint composition |
-| `instance/` | XDG/native Windows/workspace resolution, configuration loading and explicit runtime context |
+| `instance/` | XDG/workspace resolution, configuration loading and explicit runtime context |
 | `runs/` | Frozen scopes, source generations, leases, cancellation, durable runtimes and scheduler artifacts |
 | `sources/` | Channel discovery, query-only reads, collectors, parsers and raw source enrichment |
 | `content/` | Explicit admission, selection, summaries/transcripts, archives, relations and projections |
@@ -38,7 +38,7 @@ Cross-module consumers use named exports from `index.ts`. The small leaf APIs in
 
 Configuration schemas are pure contracts. `instance/paths.ts` computes directories without writing files. Loading constructs an `InstanceContext` containing the parsed configuration fields, resolved `paths` and an explicit `executionPolicy`. Paths and fallback policy do not depend on object identity or WeakMaps. The context, paths and policy are frozen; command-specific configurations are created as value copies.
 
-`configuration(context)` returns only persisted settings. Run configuration hashes use this representation, so changing a runtime directory or enabling a fallback policy does not accidentally invalidate an existing content recipe. Programmatic callers construct contexts with explicit `InstancePaths`. CLI defaults continue to follow XDG and Windows native directories.
+`configuration(context)` returns only persisted settings. Run configuration hashes use this representation, so changing a runtime directory or enabling a fallback policy does not accidentally invalidate an existing content recipe. Programmatic callers construct contexts with explicit `InstancePaths`. CLI defaults continue to follow XDG directories on all platforms.
 
 ## Persistence and recovery
 

@@ -6,14 +6,14 @@ JSONC is the only editable source of desired subscriptions, models, time policy 
 
 With no selector, fdg uses the user instance. The current directory never changes that choice. `--workspace PATH` selects `PATH/feedgarden.jsonc`; `--config FILE` selects that file and its parent as the workspace base. These selectors are mutually exclusive. Selecting the standard user config retains user directories.
 
-| Category | Linux/macOS (XDG) | Windows |
-| --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/feedgarden`, default `~/.config/feedgarden` | `%APPDATA%/Feedgarden` |
-| Data | `$XDG_DATA_HOME/feedgarden`, default `~/.local/share/feedgarden` | `%LOCALAPPDATA%/Feedgarden/Data` |
-| State | `$XDG_STATE_HOME/feedgarden`, default `~/.local/state/feedgarden` | `%LOCALAPPDATA%/Feedgarden/State` |
-| Cache | `$XDG_CACHE_HOME/feedgarden`, default `~/.cache/feedgarden` | `%LOCALAPPDATA%/Feedgarden/Cache` |
+| Category | All platforms (XDG) |
+| --- | --- |
+| Config | `$XDG_CONFIG_HOME/feedgarden`, default `~/.config/feedgarden` |
+| Data | `$XDG_DATA_HOME/feedgarden`, default `~/.local/share/feedgarden` |
+| State | `$XDG_STATE_HOME/feedgarden`, default `~/.local/state/feedgarden` |
+| Cache | `$XDG_CACHE_HOME/feedgarden`, default `~/.cache/feedgarden` |
 
-Empty or relative XDG variables use the specification defaults. Invalid Windows environment paths fall back to native KnownFolder queries in hidden, noninteractive PowerShell; failure returns `DIRECTORY_UNAVAILABLE`. WSL is a separate Linux instance.
+Empty or relative XDG variables use these defaults. Windows accepts a fully qualified drive path (`D:\data`, `D:/data`) or UNC path (`\\server\share\user`); `/foo`, `\foo`, `C:foo` and device namespaces are invalid overrides. Home directories may themselves be UNC paths. Windows AppData directories are retired without fallback or automatic migration; setup creates a new instance at the resolved XDG location. WSL remains a separate Linux instance. Path resolution does not launch PowerShell.
 
 An explicit workspace uses `.local/feedgarden/{data,state,cache}` beneath its config directory. `storage.dataDir` or `--data-dir` overrides data only; relative values resolve against the config directory. An override neither moves nor initializes data. Config and database instance UUIDs must match.
 

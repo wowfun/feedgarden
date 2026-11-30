@@ -99,9 +99,41 @@ Explicit admission stores item evidence, subscription membership and observation
 
 `rank`, `relate`, `topics apply`, `archives update/remove`, `export` and `backup` preserve maintenance workflows. Backup includes config, the database and pending workspaces/recovery/target records. Explicit removals persist deletion intent; an absent local export is never deletion authority. Generic exports require no Ruby.
 
-Automatic retention only removes direct child directories carrying this instance's Feedgarden ownership marker. Archive backups retain the newest three and everything younger than 30 days. Unpinned runtime copies retain the newest two and everything younger than 30 days. UI builds retain two per target and seven days; publish checkouts retain three per target and seven days. The latest successful artifact is retained even after later failures. Active builders, live workers/UI servers, prepared schedules, installed skills and unconfirmed pushes are protected. Prepared schedule/skill runtimes remain pinned because their external references cannot be safely inferred from the local filesystem. Old directories without ownership markers and unknown or damaged markers are retained for manual inspection.
+### Retention and space recovery
 
-Cleanup runs when a new artifact of that kind is created; old terminal run logs are removed after 30 days when a new run is queued. Queued/running logs, logs with live owners and logs without matching database records are retained. Database history and pending task evidence are not removed. UI builds check the shared Bundler cache before installing dependencies. Publish checkouts retain complete Git ancestry for interrupted-push confirmation and disable host newline conversion so ownership hashes remain stable across operating systems.
+`fdg instance cleanup --dry-run` shows the candidate count, a sample of up to 256 identities, pending export receipts, SQLite page statistics and owned file size estimates. It reads the current database as-is. `publicationAdoptionRequired` indicates that adoption may change the count. An older runtime schema returns `schemaUpdateRequired`. `fdg instance cleanup` performs maintenance under the runner lock and database lease. Normal write runs check once per 24 hours, including checks with blocked expiration or retained file receipts. Changes to policy or output availability trigger a new check. Manual cleanup runs on demand. Read-only commands and dry runs skip cleanup.
+
+The defaults are `retention.days=15` and `retention.workspaceDays=7`. Items expire when `first_seen` is strictly older than the cutoff and the publication ledger has no matching `(source,id)`. Retries, unprocessed queues and unpublished summaries use the original clock. Cleanup recovers export receipts and core handoff journals and adopts identifiable output history before deleting items. An incomplete core handoff or target adoption blocks item expiry. A pending export receipt protects its own item and reports the output and relative path in `pendingExports`. Cleanup settles receipts by checking the file's identity. It retires receipts for inspectable outputs after the configured retention interval when the expected write is still incomplete.
+
+`blocked` lists conditions that prevent expiry, including missing configured targets. Cleanup records adoption for each available output, so other outputs can keep their completed scans while a target is missing. `retention_checked` records the most recent check. `retention_last` records the last check without publication blockers. When automatic cleanup fails, the command continues while it holds the lease and reports `cleanup.kind` as `failed` with diagnostic evidence. A check skipped by the daily interval omits the cleanup result.
+
+| Tables / files | Operation |
+| --- | --- |
+| `items`, `feed_jobs`, `feed_summaries`, `feed_planning`, `feed_rankings`, `feed_selection` | Delete expired unpublished identities together; triggers cannot re-enqueue expired IDs. |
+| `item_versions`, `observations`, `podcast_transcripts` | Delete expired identities; also age-prune old observations/versions of retained items, preserving the current version and required published bodies. |
+| `fdg_subscriptions`, `fdg_admissions`, `fdg_inbox`, `fdg_ingest`, `fdg_search`, `fdg_search_versions` | Delete item associations and FTS entries explicitly. Pending inbox expires from first save; ingest sequence is never reset. |
+| `feed_archives` | Delete rows only for proven expired item identities. |
+| `feed_archive_files` | Preserve opaque files, including authored and unknown-identity content. |
+| `raw_responses`, `http_cache`, `enrichment_extractions` | Age by fetched time / JSON `fetchedAt` / last use. Extraction hits update use time at most once per later UTC day; legacy extraction rows start at schema upgrade. Invalid dates remain. |
+| `feed_batches`, `feed_tasks`, `fdg_task_items`, `fdg_task_usage` | Invalidate batches containing expired items, delete stale terminal batches and expired/stale auxiliary payloads; valid mixed-batch jobs can be planned again. Keep explicit task/item references; do not infer identities from hashes. |
+| `feed_cache`, `feed_cache_topics` | Remove entries with no live job, accepted summary or recoverable batch reference. Materialize reference keys once per sweep and use indexed probes across deletion chunks. |
+| `feed_relation_pairs`, `gaps`, `feed_discovery_skips` | Remove expired relations and age-expired diagnostics/decisions. Relation deletion advances the manifest revision. |
+| `fdg_cleanup_files` | Durable retry list written before payload deletion; remove a receipt only after its owned workspace is gone. |
+| `fdg_expired`, `feed_publications`, `feed_excluded`, `feed_item_paths` | Preserve compact identities, publication facts, exclusions and numbering permanently. No old native ID can restart its first-seen clock. |
+| `fdg_attempts`, `agent_calls`, `fdg_runs`, `fdg_run_tasks`, old `runs`, `reports`, `text_cache` | Preserve audit history. Clear obsolete attempt workspace pointers after task deletion. |
+| `feed_meta`, `job_lease`, `channel_state`, `fdg_generations`, `fdg_model_cooldowns`, `feed_rank_snapshots`, `feed_selection_days`, transport `hosts` | Preserve control, cursor, budget, cooldown and frozen-selection state. |
+| `fdg_export_intents` | Track in-progress writes and recover publication facts from files with matching identities. An incremental retry can fill a missing translation while preserving the existing file. |
+| Agent directories / terminal logs | Agent directories default to seven days. Terminal logs expire after 30 days. Cleanup requires proven ownership and protects queued/running logs and live processes. |
+| Marked archive backups / runtimes / UI builds / Git validation scratch | Keep archive backups and runtimes for 30 days, with minimums of three and two copies. Keep UI builds and Git validation scratch for seven days, with at least two UI builds per target. Protect active or pinned copies and the latest successful artifact. |
+| Explicit `fdg backup` output | Keep operator-created instance backups for manual retention. |
+| Daily / weekly SQLite backups | Keep existing seven / four copy policy. |
+| Repositories, recovery evidence, credentials, scheduler references, unknown directories, links/junctions | Preserve; never recursively follow them for cleanup. |
+
+Expiration identity/numbering/audit metadata can continue growing. Cleanup reports their row counts separately from large body/cache data. File deletion failures retain retry receipts. This is not a promise of a constant database size.
+
+New databases enable incremental auto-vacuum before tables are created. Automatic maintenance reclaims pages for at most two seconds and uses PASSIVE WAL checkpointing. Existing NONE-mode databases gain reusable free pages. Use `fdg instance cleanup --compact` to shrink the file with a full VACUUM while the parent holds the runner lock. Compaction requires at least twice the database size plus WAL size plus 64 MiB of free space. Add `--dry-run` to see required and available space. Insufficient or unknown headroom and TRUNCATE checkpoint contention defer compaction.
+
+SQLite `page_count`, `freelist_count`, page size and checkpoint results describe the outcome. Physical allocation varies between filesystems; use page deltas and removed file counts when verifying space recovery.
 
 ## Scheduling
 

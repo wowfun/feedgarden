@@ -87,6 +87,8 @@ async function checkConsumer(tarball, skillFiles, packed) {
   config.sources = [];
   await writeFile(configFile, JSON.stringify(config));
   assert.equal(cli('doctor').state, 'completed');
+  assert.equal(cli('instance', 'cleanup', '--dry-run').result.dryRun, true);
+  assert.equal(cli('instance', 'cleanup').state, 'completed');
   const contract = cli('help', '--json');
   assert.ok(!contract.commands.some(command => command.path === 'targets adopt'));
   assert.ok(contract.commands.find(command => command.path === 'targets add').options.includes('worktree'));

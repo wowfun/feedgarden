@@ -41,7 +41,7 @@ test('additive schema upgrades run atomically and failed constructors close thei
   old.close();
   try {
     const upgraded = new Store(path);
-    assert.equal(upgraded.meta('runtime_schema_revision'), '6');
+    assert.equal(upgraded.meta('runtime_schema_revision'), '8');
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM feed_relation_pairs').all(), []);
     upgraded.db.exec("DELETE FROM feed_meta WHERE key='runtime_schema_revision';"); upgraded.close();
     t.mock.method(Store.prototype, 'setMeta', () => { throw new Error('Injected schema failure'); });
@@ -58,7 +58,7 @@ test('revision five discovery decisions become due for recheck without losing th
  seed.setMeta('runtime_schema_revision','5');seed.close();
  try{
   const store=new Store(path);try{
-   assert.equal(store.meta('runtime_schema_revision'),'6');
+   assert.equal(store.meta('runtime_schema_revision'),'8');
    assert.deepEqual(store.db.prepare('SELECT * FROM feed_discovery_skips').get(),{source:'anthropic',stream:'news',url:'https://www.anthropic.com/news/changed',reason:'non-article',checked_at:''});
    assert.ok(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='feed_jobs_cached_order'").get());
   }finally{store.close();}

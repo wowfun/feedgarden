@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AcceptedItem } from '../../contracts/content.js';
+import type { Item } from '../../contracts/items.js';
 import { git, gitBlobs, gitRecords } from '../../platform/git.js';
 import { parseFrontmatter, type Frontmatter } from '../frontmatter.js';
 
@@ -19,10 +19,18 @@ export function itemDocument(path: string, text: string): { fields: Record<strin
   } catch { /* Invalid authored files are opaque to generation. */ }
 }
 
-/** Transient identity hints only. Never persisted or consulted by publication. */
-export function identifyItem(records: AcceptedItem[]) {
+export function explicitItemIdentity(value: Record<string, unknown>): string | undefined {
+  const item = value.item;
+  if (item && typeof item === 'object' && 'source' in item && typeof item.source === 'string' && 'id' in item && typeof item.id === 'string')
+    return identityKey(item.source, item.id);
+  if (typeof value.feed_source === 'string' && typeof value.feed_source_id === 'string')
+    return identityKey(value.feed_source, value.feed_source_id);
+}
+
+/** Legacy documents without explicit identities can use unambiguous URL hints. */
+export function identifyItem(items: Iterable<Pick<Item, 'source' | 'id' | 'url'> & { discussion?: { url?: string } }>) {
   const links = new Map<string, Set<string>>();
-  for (const { item } of records) for (const url of [item.url, item.discussion?.url]) {
+  for (const item of items) for (const url of [item.url, item.discussion?.url]) {
     if (!url) continue;
     const key = identityKey(item.source, url), ids = links.get(key) ?? new Set();
     ids.add(identityKey(item.source, item.id)); links.set(key, ids);
@@ -31,10 +39,8 @@ export function identifyItem(records: AcceptedItem[]) {
     const match = numbered(path);
     if (!/\.(md|json)$/.test(path)) return;
     try {
-      const item = value.item;
-      if (item && typeof item === 'object' && 'source' in item && typeof item.source === 'string' && 'id' in item && typeof item.id === 'string')
-        return identityKey(item.source, item.id);
-      if (typeof value.feed_source === 'string' && typeof value.feed_source_id === 'string') return identityKey(value.feed_source, value.feed_source_id);
+      const explicit = explicitItemIdentity(value);
+      if (explicit) return explicit;
       const tagged = Array.isArray(value.tags) ? value.tags.filter((tag: unknown) => typeof tag === 'string' && tag.startsWith('source/')) : [];
       const source = typeof value.feed_source === 'string' ? value.feed_source : match?.[1] ?? (tagged.length === 1 ? tagged[0].slice(7) : undefined);
       if (!source) return;

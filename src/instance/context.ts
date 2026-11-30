@@ -26,5 +26,5 @@ export function createInstanceContext(config: Config, paths: InstancePaths, poli
 export function configuration(context: InstanceContext): Config { const { paths, executionPolicy, ...config } = context; return config; }
 export function withExecutionPolicy(context: InstanceContext, policy: ExecutionPolicy): InstanceContext { return createInstanceContext(configuration(context), context.paths, policy); }
 export function agentRuntime(config: InstanceContext): AgentRuntimeConfig {
-  return { ...config.agent, ...(config.agent.backend === 'dsh' && !config.agent.command ? { command: join(config.paths.dataDir, 'tools', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js') } : {}), runtimeDirectory: config.paths.agents, ...config.executionPolicy };
+  return { ...config.agent, workspaceRetentionDays: config.retention.workspaceDays, ...(config.agent.backend === 'dsh' && !config.agent.command ? { command: join(config.paths.dataDir, 'tools', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js') } : {}), runtimeDirectory: config.paths.agents, ...config.executionPolicy };
 }

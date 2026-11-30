@@ -5,6 +5,9 @@ export type ReadStorage = Pick<Storage, 'path' | 'meta' | 'states' | 'items' | '
   readonly models: Pick<Storage['models'], 'dailyUsage' | 'usedBetween' | 'cooldown' | 'findAttempt'>;
   readonly runs: Pick<Storage['runs'], 'find' | 'token' | 'listIds'>;
   readonly sources: Pick<Storage['sources'], 'findItem' | 'hasItem'>;
+  readonly batches: Pick<Storage['batches'], 'prunable' | 'owner'>;
+  readonly tasks: Pick<Storage['tasks'], 'find'>;
+  readonly retention: Pick<Storage['retention'], 'inventory' | 'candidates' | 'countCandidates' | 'previewSweep' | 'files' | 'exportIntents'>;
   readonly maintenance: Pick<Storage['maintenance'], 'scheduledRun' | 'activeLease'>;
 };
 export function openDatabase(path: string, options: { readonly: true }): ReadStorage;

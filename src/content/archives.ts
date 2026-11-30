@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
 import type { InstanceContext } from '../instance/index.js';
 import { resource } from '../platform/resources.js';
-import { completeArtifact, markArtifact, pruneArtifacts } from '../platform/retention.js';
+import { completeArtifact, markArtifact, pruneInstanceArtifacts } from '../platform/retention.js';
 import { ArchiveSnapshot } from '../storage/index.js';
 
 import type { Item } from '../contracts/items.js';
@@ -126,7 +126,7 @@ async function backupArchives(config: InstanceContext, store: Storage, signal?: 
   store.assertLease(); signal?.throwIfAborted();
   if (existsSync(config.feed.directory)) await cp(config.feed.directory, join(backup, 'content'), { recursive: true });
   await completeArtifact(backup);
-  await pruneArtifacts(config.paths.archiveBackups, 'archives', config.instanceId);
+  await pruneInstanceArtifacts(config, 'archives', { signal });
   return backup;
 }
 

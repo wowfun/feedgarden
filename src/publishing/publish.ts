@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { FdgError } from '../contracts/errors.js';
 import type { Target } from '../contracts/publishing.js';
 import type { InstanceContext } from '../instance/index.js';
+import { pruneInstanceArtifacts } from '../platform/retention.js';
 import { configureGitDns, git } from '../platform/git.js';
 import { isAtomicWriteTemp } from '../platform/files.js';
 import { checkout } from './checkout.js';
@@ -34,6 +35,7 @@ function pathOverlap(incoming: string[]) {
 /** Publish current files. Generation and summary storage are deliberately absent. */
 export async function publish(config: InstanceContext, target: Target, options: { dryRun?: boolean; signal?: AbortSignal } = {}): Promise<PublicationReceipt> {
   const { signal } = options, current = await checkout(config, target, signal), root = current.root;
+  if (!options.dryRun) await pruneInstanceArtifacts(config, 'git-validation', { signal });
   const session = await indexSession(root, join(config.paths.cache, 'git-validation'), !!options.dryRun, signal);
   const { run, originalRun } = session;
   let install = false, preserve: string[] = [];
@@ -69,7 +71,7 @@ export async function publish(config: InstanceContext, target: Target, options: 
     const summary = await changeSummary(root, base, tree, target, signal);
     const snapshot = join(session.directory, 'snapshot');
     await materialize(root, tree, target, snapshot, signal);
-    await validateSnapshot(config, target, snapshot, signal);
+    await validateSnapshot(config, target, snapshot, options);
     if (options.dryRun) return { targetId: target.id, worktree: root, head: head ?? null, baseTree: base, tree, ...summary,
       diffStat: await run(['diff', '--shortstat', base, tree, ...scope]), dryRun: true };
 
@@ -121,7 +123,7 @@ export async function publish(config: InstanceContext, target: Target, options: 
       if (changedSnapshot) {
         const merged = join(session.directory, 'merged');
         await materialize(root, mergedTree, target, merged, signal);
-        await validateSnapshot(config, target, merged, signal);
+        await validateSnapshot(config, target, merged, { signal });
       }
       if (merging) head = await commitTree(mergedTree, head, merging);
     }

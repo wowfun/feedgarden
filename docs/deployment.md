@@ -46,7 +46,7 @@ Conflicts remain in the normal working files and index, with concrete paths in t
 
 Interrupted pushes leave local commits intact. Retry publication to fetch and inspect remote ancestry; an already-delivered commit is not duplicated. No per-file publication manifest, deletion queue, baseline or pending-push receipt is needed. After a killed process, use normal Git recovery; remove an abandoned index lock only after confirming no process still uses it. Old publication receipts are ignored. Private collection databases, summary caches and Skill runtime integrity receipts are unchanged.
 
-Validation scratch directories use the existing runtime cache retention mechanism. A subsequent publish removes marked, inactive scratch directories older than seven days; active runs, unmarked directories and persistent repository clones are retained.
+Validation scratch directories use the existing runtime cache retention mechanism. A subsequent publish removes marked, inactive scratch directories older than the configured retention period (15 days by default); active runs, unmarked directories and persistent repository clones are retained.
 
 A confirmed push completes publication. Pages deployment and live-site checks are separate.
 

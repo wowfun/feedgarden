@@ -48,6 +48,7 @@ const booleanOptions = [
   'rebuild',
   'retry-failed',
   'dry-run',
+  'compact',
   'history',
   'save',
   'latest',

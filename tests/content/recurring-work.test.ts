@@ -268,3 +268,23 @@ test('extraction cache reuses positive and negative results and replaces changed
     assert.equal((store.db.prepare('SELECT count(*) n FROM enrichment_extractions').get() as { n: number }).n, 2);
   } finally { store.close(); }
 });
+
+test('extraction hits touch last use only on a later UTC day', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-16T00:00:00Z') });
+  const store = new Store(':memory:');
+  const changes = () => store.db.prepare('SELECT total_changes() n').get().n;
+  try {
+    const parse = () => ({ text: 'cached' });
+    store.extracted('article', 'body', parse);
+    const before = changes();
+    t.mock.timers.tick(3600_000);
+    store.extracted('article', 'body', parse);
+    assert.equal(changes(), before);
+    t.mock.timers.tick(86400_000);
+    store.extracted('article', 'body', parse);
+    assert.equal(changes(), before + 1);
+    assert.equal(store.db.prepare('SELECT last_used_at FROM enrichment_extractions').get().last_used_at, new Date().toISOString());
+    store.extracted('article', 'body', parse);
+    assert.equal(changes(), before + 1);
+  } finally { store.close(); }
+});

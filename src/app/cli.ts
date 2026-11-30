@@ -120,7 +120,10 @@ try {
         message:
           'Current directory has a configuration; using the standard user instance explicitly shown in this result',
       });
-    if (command === '_scheduled') {
+    if (command === 'instance' && action === 'cleanup') {
+      const { cleanupInstance } = await import('./cleanup.js');
+      result = await cleanupInstance(config, {dryRun: !!options['dry-run'], compact: !!options.compact});
+    } else if (command === '_scheduled') {
       const { scheduledScope } = await import('../runs/index.js');
       const schedule = scheduledScope(config, action!, arg!);
       if (schedule.skip) result = { skipped: schedule };

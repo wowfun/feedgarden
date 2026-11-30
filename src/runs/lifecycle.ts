@@ -18,7 +18,6 @@ import { nowIso } from '../platform/time.js';
 import type { ReadStorage, Storage } from '../storage/index.js';
 import { openInstance } from '../storage/index.js';
 import { invocation, registerRuntimeUser, stableRuntime } from './runtime.js';
-import { pruneRunLogs } from './retention.js';
 export type RunOptions = Record<string, string | boolean | undefined>;
 export interface RunScope {
   options: RunOptions;
@@ -206,7 +205,7 @@ export async function createRun(config: InstanceContext, options: RunOptions, po
     paths = config.paths;
   try {
     const scope = freeze(config, store, options, positionals);
-    await pruneRunLogs(config, store);
+
     await mkdir(join(paths.state, 'runs'), { recursive: true, mode: 0o700 });
     await appendFile(join(paths.state, 'runs', id + '.log'), 'Queued ' + id + '\n', { mode: 0o600 });
     store.runs.create(id, positionals.join(' '), JSON.stringify(scope), configHash(config), scope.at, token);
@@ -217,17 +216,19 @@ export async function createRun(config: InstanceContext, options: RunOptions, po
   }
 }
 export async function detach(config: InstanceContext, id: string, token: string, resume = false) {
-  if (resume) {
-    const reader = openInstance(config, true);
-    try {
-      const row = reader.runs.find(id);
-      if (row && ['queued', 'running'].includes(row.state) && alive(row.pid))
+  const reader = openInstance(config, true);
+  let dryRun = false;
+  try {
+    const row = reader.runs.find(id);
+    if (row) {
+      if (resume && ['queued', 'running'].includes(row.state) && alive(row.pid))
         throw new FdgError('BUSY', 'Run still has a live worker');
-    } finally {
-      reader.close();
+      dryRun = Boolean((JSON.parse(row.scope) as RunScope).options['dry-run']);
     }
+  } finally {
+    reader.close();
   }
-  const runtime = await stableRuntime(config),
+  const runtime = await stableRuntime(config, { dryRun }),
     log = join(config.paths.state, 'runs', id + '.log'),
     fd = openSync(log, 'a', 0o600);
   try {

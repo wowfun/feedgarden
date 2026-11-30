@@ -3,7 +3,7 @@ import type { Item } from './items.js';
 import type { Registry } from './registry.js';
 import type { taskSchemas } from './tasks.mjs';
 import type { validateArtifact } from './topics.mjs';
-export type AgentRuntimeConfig = Config['agent'] & { runtimeDirectory: string; fallbackEnabled?: boolean; freeModelRetrySince?: string; freeModelRetryUntil?: string };
+export type AgentRuntimeConfig = Config['agent'] & { runtimeDirectory: string; workspaceRetentionDays?: number; fallbackEnabled?: boolean; freeModelRetrySince?: string; freeModelRetryUntil?: string };
 export function supportsModelRouting(command: string): boolean {
   return ['process', 'sync', 'relate'].includes(command);
 }

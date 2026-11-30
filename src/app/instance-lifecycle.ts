@@ -169,6 +169,8 @@ export async function upgrade(selection: Selection, options: { dryRun?: boolean;
         streams: source.streams.map(({ channels, ...stream }: any) => ({ ...stream, routes: channels })),
       })),
     };
+    const workspaceDays = (converted.agent as any)?.workspaceRetentionDays;
+    if (workspaceDays !== undefined) { (converted as any).retention = { ...((converted as any).retention ?? {}), workspaceDays }; delete (converted.agent as any).workspaceRetentionDays; }
     delete converted.publish;
     delete converted.$schema;
     const config = configSchema.parse(converted),

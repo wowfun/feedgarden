@@ -1,3 +1,4 @@
+import { cleanupInstance } from './cleanup.js';
 import { writeProjection, projectionTarget } from './projection.js';
 import { cp, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -62,6 +63,23 @@ export const execute: Executor = async (config, ctx) => {
     }
     return resolved;
   });
+  if (!options['dry-run']) {
+    try {
+      const cleanup = await cleanupInstance(config, { store, signal, automatic: true });
+      if (cleanup.kind === 'performed') result.cleanup = cleanup;
+    } catch (error) {
+      signal.throwIfAborted();
+      store.assertLease();
+      result.cleanup = { kind: 'failed', issue: issue(error) };
+    }
+  }
+  const expired = store.retention.expiredForRun(ctx.id);
+  if (result.cleanup?.kind === 'failed' || result.cleanup?.expired.length || expired.length) {
+    delete checkpoint.process;
+    delete checkpoint.relate;
+    delete checkpoint.render;
+  }
+  if (expired.length) skipped.push(...expired.map(item=>({...item,reason:'expired'})));
   let progress = 0,
     deferred = false;
   const step = checkpointStep(ctx);

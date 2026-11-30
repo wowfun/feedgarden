@@ -9,12 +9,13 @@ import { FdgError } from '../contracts/errors.js';
 import type { Target } from '../contracts/publishing.js';
 import { atomicWrite } from '../platform/files.js';
 import { run, validationEnvironment } from '../platform/process/execute.js';
-import { completeArtifact, markArtifact, pruneArtifacts } from '../platform/retention.js';
+import { completeArtifact, markArtifact, pruneInstanceArtifacts } from '../platform/retention.js';
 export async function buildTarget(
   config: InstanceContext,
   target: Target,
   content: string,
   signal?: AbortSignal,
+  dryRun = false,
 ): Promise<string> {
   if (target.format !== 'jekyll') throw new FdgError('BAD_INPUT', 'UI requires a Jekyll target');
   const root = join(config.paths.cache, 'ui', target.id + '-' + randomUUID());
@@ -44,6 +45,6 @@ export async function buildTarget(
     return join(root, '.jekyll-obsidian-cache', 'site');
   } finally {
     await completeArtifact(root, succeeded);
-    await pruneArtifacts(join(config.paths.cache, 'ui'), 'ui', config.instanceId, 2, 7);
+    if (!dryRun) await pruneInstanceArtifacts(config, 'ui');
   }
 }

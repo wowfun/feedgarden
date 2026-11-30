@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod,copyFile,mkdir,mkdtemp,readFile,realpath,rename,rm,symlink,writeFile } from 'node:fs/promises';
+import { chmod,copyFile,mkdir,mkdtemp,readFile,realpath,rename,rm,stat,symlink,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter,dirname,join } from 'node:path';
 import test from 'node:test';
-import { editConfig,setup } from '../../src/app/index.js';
+import { editConfig,execute,setup } from '../../src/app/index.js';
 import { targetSchema } from '../../src/contracts/configuration.js';
 import { loadInstance } from '../../src/instance/index.js';
+import { markArtifact } from '../../src/platform/retention.js';
 import { exportTarget,confirmPush,inspectTarget,publish } from '../../src/publishing/index.js';
+import { createRun, executeRun } from '../../src/runs/index.js';
 import { openTestInstance as openInstance } from '../support/database.js';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -64,6 +66,38 @@ test('new target publishes without cwd Git and repeated publish is a no-op', asy
   } finally {
     await f.cleanup();
   }
+});
+
+test('publish preview skips cleanup and a maintenance failure does not fail publication', async t => {
+  const f = await fixture(true);
+  try {
+    await inspectTarget(f.config, f.target);
+    const stale = join(f.config.paths.cache, 'git-validation', 'git-stale');
+    await mkdir(stale, { recursive: true });
+    await markArtifact(stale, 'git-validation', 'git-validation');
+    const marker = join(stale, '.feedgarden-retention.json');
+    const old = '2000-01-01T00:00:00.000Z';
+    await writeFile(marker, JSON.stringify({ ...JSON.parse(await readFile(marker, 'utf8')), createdAt: old, pid: 0 }));
+    f.store.statement('INSERT INTO items VALUES(?,?,?,?,?,?,?)').run('source', 'old', old, old, old, '{}', 'hash');
+
+    const preview = await createRun(f.config, { 'dry-run': true }, ['publish']);
+    const previewResult = await executeRun(f.config, preview.id, preview.token, execute);
+    assert.equal(previewResult.state, 'completed');
+    assert.equal(f.store.meta('retention_checked'), undefined);
+    assert.ok(await stat(stale));
+    assert.ok(f.store.statement("SELECT 1 FROM items WHERE id='old'").get());
+
+    const run = await createRun(f.config, {}, ['publish']);
+    const result = await executeRun(f.config, run.id, run.token, (config, context) => {
+      t.mock.method(context.store.retention, 'reclaim', () => { throw new Error('fixture maintenance failure'); });
+      return execute(config, context);
+    });
+    assert.equal(result.state, 'completed');
+    const cleanup = (result.result as { cleanup: { kind: string; issue: { evidence: { text: string } } } }).cleanup;
+    assert.equal(cleanup.kind, 'failed');
+    assert.equal(cleanup.issue.evidence.text, 'fixture maintenance failure');
+    await assert.rejects(stat(stale), { code: 'ENOENT' });
+  } finally { await f.cleanup(); }
 });
 test('two instances publish ordinary content without ownership or database import', async () => {
   const f = await fixture(true);

@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { FdgError } from '../contracts/errors.js';
 import type { Target } from '../contracts/publishing.js';
 import { git, gitBlobs } from '../platform/git.js';
-import { markArtifact, pruneArtifacts } from '../platform/retention.js';
+import { markArtifact } from '../platform/retention.js';
 import { ensureSafe } from '../platform/tree.js';
 import { assertTreeModes } from './checkout.js';
 
@@ -21,9 +21,6 @@ export const selectIndex = (entries: string, paths: string[]) => {
 export async function indexSession(root: string, cache: string, dryRun: boolean, signal?: AbortSignal) {
   const realIndex = resolve(root, await git(['rev-parse', '--git-path', 'index'], root, signal));
   await mkdir(cache, { recursive: true });
-  // Only abandoned validation scratch directories are eligible; active runs,
-  // unmarked directories and ordinary repository clones remain untouched.
-  await pruneArtifacts(cache, 'git-validation', 'git-validation', 0, 7);
   const directory = await mkdtemp(join(cache, 'git-'));
   try { await markArtifact(directory, 'git-validation', 'git-validation'); }
   catch (error) { await rm(directory, { recursive: true, force: true }); throw error; }

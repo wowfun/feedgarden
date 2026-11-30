@@ -7,6 +7,7 @@ export const commands = [
     summary: 'Create a new instance; no publication target or scheduler is enabled.',
     options: ['timezone', 'model'],
   },
+  { path: 'instance cleanup', summary: 'Remove expired private data; preview or explicitly compact the database.', options: ['dry-run','compact'] },
   { path: 'instance paths', summary: 'Resolve instance directories without creating them.', options: [] },
   {
     path: 'instance upgrade',

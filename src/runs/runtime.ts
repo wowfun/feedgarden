@@ -9,7 +9,7 @@ import { packageRoot, packageVersion } from '../platform/resources.js';
 import { FdgError } from '../contracts/errors.js';
 import { atomicWrite } from '../platform/files.js';
 import { fileDigest, hash } from '../platform/hash.js';
-import { completeArtifact, holdArtifact, markArtifact, pinArtifact, pruneArtifacts } from '../platform/retention.js';
+import { completeArtifact, holdArtifact, markArtifact, pinArtifact, pruneInstanceArtifacts } from '../platform/retention.js';
 async function treeHashes(root: string, prefix = ''): Promise<[string, string][]> {
   const result: [string, string][] = [];
   for (const item of (await readdir(join(root, prefix), { withFileTypes: true })).sort((a, b) =>
@@ -79,7 +79,7 @@ const runtimes = new Map<string, Promise<Runtime>>();
 export function preparedRuntime(config: InstanceContext): Promise<Runtime> | undefined {
   return runtimes.get(resolve(config.paths.runtime));
 }
-export async function stableRuntime(config: InstanceContext): Promise<Runtime> {
+export async function stableRuntime(config: InstanceContext, { dryRun = false } = {}): Promise<Runtime> {
   const key = resolve(config.paths.runtime);
   let pending = runtimes.get(key);
   if (!pending) {
@@ -88,6 +88,7 @@ export async function stableRuntime(config: InstanceContext): Promise<Runtime> {
   }
   const runtime = await pending;
   await registerRuntimeUser(runtime);
+  if (!dryRun) await pruneInstanceArtifacts(config, 'runtime');
   return runtime;
 }
 export async function registerRuntimeUser(runtime: Runtime, pid = process.pid) {
@@ -179,7 +180,6 @@ async function prepareRuntime(config: InstanceContext): Promise<Runtime> {
     await completeArtifact(directory);
   }
   await holdArtifact(directory);
-  await pruneArtifacts(config.paths.runtime, 'runtime', config.instanceId, 2, 30);
   return { executable: process.execPath, entry };
 }
 export function invocation(config: InstanceContext, entry: string, args: string[]): string[] {

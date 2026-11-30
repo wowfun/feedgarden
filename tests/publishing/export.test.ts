@@ -85,6 +85,21 @@ test('incremental generation preserves edits/deletions and rebuild keeps Git pat
   } finally { await f.cleanup(); }
 });
 
+test('incremental export resumes a journaled translation without overwriting an edited article', async () => {
+  const f = await fixture();
+  try {
+    f.accept('interrupted');
+    const path = 'one/2026-10/31/item-8.md';
+    const edited = '---\nfeed_source: one\nfeed_source_id: interrupted\n---\nLocal edits\n';
+    await f.put(path, edited);
+    f.store.retention.exportIntent(f.content, path, 'one', 'interrupted');
+    await exportTarget(f.config, f.store, f.target);
+    assert.equal(await readFile(join(f.content, path), 'utf8'), edited);
+    assert.match(await readFile(join(f.content, '_translations/zh-CN', path), 'utf8'), /feed_source_id: "interrupted"/);
+    assert.deepEqual(f.store.retention.exportIntents(), []);
+  } finally { await f.cleanup(); }
+});
+
 test('ambiguous legacy identities remain unchanged and final foreign content supplies locale/index data', async () => {
   const f = await fixture();
   try {

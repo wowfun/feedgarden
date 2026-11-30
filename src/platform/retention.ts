@@ -4,6 +4,28 @@ import { atomicWrite } from './files.js';
 
 const marker = '.feedgarden-retention.json';
 interface Owner { version: 1; kind: string; owner: string; group: string; createdAt: string; pid: number; complete: boolean; succeeded?: boolean }
+type ArtifactKind = 'archives' | 'runtime' | 'ui' | 'git-validation';
+type InstanceArtifacts = { instanceId: string; paths: { archiveBackups: string; runtime: string; cache: string } };
+
+export async function pruneInstanceArtifacts(
+  { paths, instanceId }: InstanceArtifacts,
+  kind?: ArtifactKind,
+  { now = Date.now(), dryRun = false, signal }: { now?: number; dryRun?: boolean; signal?: AbortSignal } = {},
+): Promise<string[]> {
+  const policies = [
+    ['archives', paths.archiveBackups, instanceId, 3, 30],
+    ['runtime', paths.runtime, instanceId, 2, 30],
+    ['ui', join(paths.cache, 'ui'), instanceId, 2, 7],
+    ['git-validation', join(paths.cache, 'git-validation'), 'git-validation', 0, 7],
+  ] as const;
+  const removed: string[] = [];
+  for (const [name, root, owner, keep, days] of policies) {
+    if (kind && kind !== name) continue;
+    signal?.throwIfAborted();
+    removed.push(...await pruneArtifacts(root, name, owner, keep, days, now, dryRun));
+  }
+  return removed;
+}
 export function processAlive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
@@ -38,7 +60,7 @@ export async function pinArtifact(directory: string, pinned = true, owner?: stri
   if (pinned) await atomicWrite(path, 'Persistent external reference or unconfirmed push\n');
   else await rm(path, { force: true });
 }
-async function inUse(directory: string): Promise<boolean> {
+async function inUse(directory: string, dryRun = false): Promise<boolean> {
   if (await lstat(join(directory, '.feedgarden-pinned')).catch(() => undefined)) return true;
   const users = join(directory, '.feedgarden-users');
   const info = await lstat(users).catch(() => undefined);
@@ -47,13 +69,13 @@ async function inUse(directory: string): Promise<boolean> {
   for (const name of await readdir(users).catch(() => [])) {
     if (!/^\d+$/.test(name)) { active = true; continue; }
     if (processAlive(Number(name))) active = true;
-    else await rm(join(users, name), { force: true }).catch(() => undefined);
+    else if (!dryRun) await rm(join(users, name), { force: true }).catch(() => undefined);
   }
   return active;
 }
 /** Only direct, marked children are eligible. Retain recent artifacts, at least
  * keepPerGroup newest artifacts, and every active or pinned artifact. */
-export async function pruneArtifacts(root: string, kind: string, owner: string, keepPerGroup = 3, days = 30, now = Date.now()): Promise<string[]> {
+export async function pruneArtifacts(root: string, kind: string, owner: string, keepPerGroup = 3, days = 30, now = Date.now(), dryRun = false): Promise<string[]> {
   root = resolve(root);
   const info = await lstat(root).catch(() => undefined);
   if (!info?.isDirectory() || info.isSymbolicLink()) return [];
@@ -63,7 +85,7 @@ export async function pruneArtifacts(root: string, kind: string, owner: string, 
     const path = resolve(root, entry.name);
     if (dirname(path) !== root) continue;
     const value = await ownership(path);
-    if (!value || value.owner !== owner || value.kind !== kind || !value.complete && processAlive(value.pid) || await inUse(path)) continue;
+    if (!value || value.owner !== owner || value.kind !== kind || !value.complete && processAlive(value.pid) || await inUse(path, dryRun)) continue;
     const group = groups.get(value.group) ?? [];
     group.push({ path, value }); groups.set(value.group, group);
   }
@@ -75,8 +97,8 @@ export async function pruneArtifacts(root: string, kind: string, owner: string, 
       if (path === latestSuccess) continue;
       if (Date.parse(value.createdAt) >= now - days * 86400_000) continue;
       const current = await ownership(path);
-      if (dirname(resolve(path)) !== root || current?.owner !== owner || current.kind !== kind || current.createdAt !== value.createdAt || !current.complete && processAlive(current.pid) || await inUse(path)) continue;
-      try { await rm(path, { recursive: true, force: true }); removed.push(path); }
+      if (dirname(resolve(path)) !== root || current?.owner !== owner || current.kind !== kind || current.createdAt !== value.createdAt || !current.complete && processAlive(current.pid) || await inUse(path, dryRun)) continue;
+      try { if (!dryRun) await rm(path, { recursive: true, force: true }); removed.push(path); }
       catch { /* Retry a busy artifact on the next pass. */ }
     }
   }

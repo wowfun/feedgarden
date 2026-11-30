@@ -7,7 +7,7 @@ import test from 'node:test';
 import { markArtifact } from '../../src/platform/retention.js';
 import { indexSession } from '../../src/publishing/snapshot.js';
 
-test('index sessions prune abandoned scratch data but preserve active and unmarked directories', async () => {
+test('dry-run index sessions preserve existing validation directories', async () => {
   const root = await mkdtemp(join(tmpdir(), 'fdg-index-')), repository = join(root, 'repository'), cache = join(root, 'cache');
   await mkdir(repository); await mkdir(cache);
   execFileSync('git', ['init', '--quiet'], { cwd: repository });
@@ -25,8 +25,7 @@ test('index sessions prune abandoned scratch data but preserve active and unmark
     await markArtifact(stale, 'git-validation', 'git-validation'); await age(stale, true);
     const next = await indexSession(repository, cache, true);
     try {
-      await assert.rejects(stat(stale), { code: 'ENOENT' });
-      for (const path of [active.directory, next.directory, unmarked, repository]) assert.ok((await stat(path)).isDirectory());
+      for (const path of [active.directory, next.directory, stale, unmarked, repository]) assert.ok((await stat(path)).isDirectory());
     } finally { await next.dispose(); }
   } finally { await active?.dispose(); await rm(root, { recursive: true, force: true }); }
 });

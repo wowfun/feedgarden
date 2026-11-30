@@ -1,3 +1,4 @@
+import { retentionRepository } from './retention.js';
 import { DateTime } from 'luxon';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -29,6 +30,7 @@ import { summaryQueue, type SummaryQueueScope } from './summary-queue.js';
 export interface ChannelState { source: string; stream: string; channel: string; cursor: string | null; last_success: string | null; last_attempt: string; next_attempt: string; status: string; notes: string }
 export class DatabaseSession {
   transport?: HostCoordinator;
+  readonly retention: ReturnType<typeof retentionRepository>;
   readonly inbox: ReturnType<typeof inboxRepository>;
   readonly models: ReturnType<typeof modelsRepository>;
   readonly tasks: ReturnType<typeof tasksRepository>;
@@ -51,6 +53,7 @@ export class DatabaseSession {
   constructor(readonly path: string, options: { readonly?: boolean } = {}) {
     if (!options.readonly && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path, options);
+    this.retention = retentionRepository(this.db, () => this.assertLease());
     this.maintenance = maintenanceRepository(this.db);
     this.selection = selectionRepository(this.db);
     this.archives = archivesRepository(this.db);
@@ -71,6 +74,7 @@ export class DatabaseSession {
     const version = this.db.pragma('user_version', { simple: true }) as number;
     if (version === 1 || version === 2) throw new Error('Unsupported legacy database schema; explicit upgrade is required');
     if (version > 3) throw new Error('Database schema is newer than this application');
+    if (version === 0) this.db.pragma('auto_vacuum=INCREMENTAL');
     this.db.pragma('journal_mode = WAL'); this.db.pragma('foreign_keys = ON'); this.db.pragma('busy_timeout = 5000');
     if (version < 1) this.db.transaction(() => {
       this.db.exec(`
@@ -97,7 +101,7 @@ export class DatabaseSession {
     initializeSharedTables(this.db);
     // Bump this revision when the additive schema below changes. Current stores
     // need only a read here, including when another connection holds a write lock.
-    if (this.meta('runtime_schema_revision') !== '6' || this.meta('items_date_revision') !== '1') this.db.transaction(() => {
+    if (this.meta('runtime_schema_revision') !== '8' || this.meta('items_date_revision') !== '1') this.db.transaction(() => {
       this.db.exec('CREATE INDEX IF NOT EXISTS agent_calls_at ON agent_calls(at); CREATE INDEX IF NOT EXISTS items_first_seen ON items(source,first_seen,id);');
       this.db.exec('CREATE INDEX IF NOT EXISTS items_selection_published ON items(source,julianday(published_at),id); CREATE INDEX IF NOT EXISTS items_selection_seen ON items(source,julianday(first_seen),id);');
       this.db.exec("CREATE INDEX IF NOT EXISTS feed_jobs_pending_order ON feed_jobs(source,json_extract(data,'$.firstSeen'),id,next_at) WHERE state='pending' AND attempts<5;");
@@ -152,25 +156,14 @@ export class DatabaseSession {
           OR json_remove(OLD.data,'$.observedAt') IS NOT json_remove(NEW.data,'$.observedAt') BEGIN
           INSERT INTO feed_planning VALUES (NEW.source,NEW.id,'') ON CONFLICT(source,id) DO UPDATE SET due_at='';
         END;
-        CREATE TRIGGER IF NOT EXISTS feed_plan_job_delete AFTER DELETE ON feed_jobs BEGIN
-          INSERT INTO feed_planning VALUES (OLD.source,OLD.id,'') ON CONFLICT(source,id) DO UPDATE SET due_at='';
-        END;
         CREATE TRIGGER IF NOT EXISTS feed_content_insert AFTER INSERT ON feed_summaries BEGIN
           UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';
         END;
         CREATE TRIGGER IF NOT EXISTS feed_content_update AFTER UPDATE ON feed_summaries WHEN OLD.accepted IS NOT NEW.accepted BEGIN
           UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';
         END;
-        CREATE TRIGGER IF NOT EXISTS feed_content_delete AFTER DELETE ON feed_summaries BEGIN
-          UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';
-          INSERT INTO feed_planning VALUES (OLD.source,OLD.id,'') ON CONFLICT(source,id) DO UPDATE SET due_at='';
-        END;
         CREATE TRIGGER IF NOT EXISTS feed_excluded_insert AFTER INSERT ON feed_excluded BEGIN
           UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';
-        END;
-        CREATE TRIGGER IF NOT EXISTS feed_excluded_delete AFTER DELETE ON feed_excluded BEGIN
-          UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';
-          INSERT INTO feed_planning VALUES (OLD.source,OLD.id,'') ON CONFLICT(source,id) DO UPDATE SET due_at='';
         END;
       `);
       if (this.meta('items_date_revision') !== '1') {
@@ -188,7 +181,34 @@ export class DatabaseSession {
         // recheck rather than silently becoming permanent exclusions.
         this.db.exec("ALTER TABLE feed_discovery_skips ADD COLUMN checked_at TEXT NOT NULL DEFAULT '';");
       }
-      this.setMeta('runtime_schema_revision', '6');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS fdg_export_intents(root TEXT NOT NULL,path TEXT NOT NULL,source TEXT NOT NULL,id TEXT NOT NULL,prepared_at TEXT NOT NULL,PRIMARY KEY(root,path));
+        CREATE INDEX IF NOT EXISTS fdg_export_items ON fdg_export_intents(source,id);
+        CREATE TABLE IF NOT EXISTS fdg_expired(source TEXT NOT NULL,id TEXT NOT NULL,first_seen TEXT NOT NULL,expired_at TEXT NOT NULL,PRIMARY KEY(source,id));
+        CREATE TABLE IF NOT EXISTS fdg_cleanup_files(path TEXT PRIMARY KEY,kind TEXT NOT NULL,owner TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS fdg_task_items(task TEXT NOT NULL,source TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(task,source,id));
+        CREATE TABLE IF NOT EXISTS fdg_task_usage(task TEXT PRIMARY KEY,last_used_at TEXT NOT NULL);
+        DROP INDEX IF EXISTS items_retention;
+        DROP INDEX IF EXISTS raw_retention;
+        CREATE INDEX items_retention ON items(julianday(first_seen),source,id);
+        CREATE INDEX raw_retention ON raw_responses(julianday(fetched_at));
+      `);
+      if (!(this.db.prepare('PRAGMA table_info(fdg_export_intents)').all() as { name: string }[]).some(column => column.name === 'prepared_at')) {
+        this.db.exec("ALTER TABLE fdg_export_intents ADD COLUMN prepared_at TEXT NOT NULL DEFAULT ''");
+        this.db.prepare('UPDATE fdg_export_intents SET prepared_at=?').run(nowIso());
+      }
+      if (!(this.db.prepare('PRAGMA table_info(enrichment_extractions)').all() as {name:string}[]).some(c => c.name === 'last_used_at')) {
+        this.db.exec("ALTER TABLE enrichment_extractions ADD COLUMN last_used_at TEXT NOT NULL DEFAULT ''");
+        this.db.prepare("UPDATE enrichment_extractions SET last_used_at=?").run(nowIso());
+      }
+      for (const [name, table] of [['feed_plan_job_delete', 'feed_jobs'], ['feed_content_delete', 'feed_summaries'], ['feed_excluded_delete', 'feed_excluded']]) {
+        this.db.exec(`DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} AFTER DELETE ON ${table} BEGIN
+          ${table !== 'feed_jobs' ? "UPDATE feed_meta SET value=CAST(value AS INTEGER)+1 WHERE key='content_version';" : ''}
+          INSERT INTO feed_planning SELECT OLD.source,OLD.id,'' WHERE EXISTS(SELECT 1 FROM items i WHERE i.source=OLD.source AND i.id=OLD.id)
+            AND NOT EXISTS(SELECT 1 FROM fdg_expired e WHERE e.source=OLD.source AND e.id=OLD.id)
+            ON CONFLICT(source,id) DO UPDATE SET due_at=''; END;`);
+      }
+      this.setMeta('runtime_schema_revision', '8');
     }).immediate();
   }
   acquireLease(owner: string): void {
@@ -236,9 +256,13 @@ export class DatabaseSession {
   }
   extracted<T>(key: string, body: string, parse: () => T): T {
     const digest = hash(body), row = this.statement('SELECT body_hash,data FROM enrichment_extractions WHERE key=?').get(key) as { body_hash: string; data: string } | undefined;
-    if (row?.body_hash === digest) return JSON.parse(row.data) as T;
+    if (row?.body_hash === digest) {
+      const at = nowIso();
+      this.statement('UPDATE enrichment_extractions SET last_used_at=? WHERE key=? AND substr(last_used_at,1,10)<substr(?,1,10)').run(at, key, at);
+      return JSON.parse(row.data) as T;
+    }
     const result = parse();
-    this.statement('INSERT OR REPLACE INTO enrichment_extractions VALUES (?,?,?)').run(key, digest, JSON.stringify(result));
+    this.statement('INSERT OR REPLACE INTO enrichment_extractions VALUES (?,?,?,?)').run(key, digest, JSON.stringify(result), nowIso());
     return result;
   }
   saveCache(response: RawResponse): void { this.statement('INSERT OR REPLACE INTO http_cache VALUES (?,?)').run(response.url, JSON.stringify(response)); }
@@ -261,6 +285,7 @@ export class DatabaseSession {
     let newItems = 0;
     const known = this.statement('SELECT 1 FROM items WHERE source=? AND id=?');
     for (const item of items) {
+      if (this.retention.expired(source, item.id)) continue;
       if (!known.get(source, item.id)) newItems++;
       const ranking = rankingObservation(item);
       const explicit = this.statement('SELECT 1 FROM fdg_admissions WHERE source=? AND id=?').get(source, item.id);

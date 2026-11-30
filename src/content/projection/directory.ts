@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import type { Target } from '../../contracts/publishing.js';
@@ -14,7 +14,7 @@ import type { Storage } from '../../storage/index.js';
 import { itemPath, iterateAcceptedItems } from '../processing/summaries.js';
 import { activeRelations, publication, recommendationManifest, type Publication } from '../relations.js';
 import { loadTopics } from '../topics.js';
-import { canonical, itemDocument, itemHistory, identifyItem, identityKey, numbered } from './history.js';
+import { canonical, explicitItemIdentity, itemDocument, itemHistory, identifyItem, identityKey, numbered } from './history.js';
 import { renderItem } from './render.js';
 import { indexPage, localeManifest } from './navigation.js';
 
@@ -22,7 +22,9 @@ import { indexPage, localeManifest } from './navigation.js';
 export async function generateDirectory(config: InstanceContext, store: Storage, output: string, format: Target['format'], topicsFile: string, options: { rebuild?: boolean; signal?: AbortSignal }) {
   const { signal } = options;
   await mkdir(output, { recursive: true });
-  const records = [...iterateAcceptedItems(store)], identify = identifyItem(records);
+  const { pending } = await recoverExportPublications(store, { root: output, signal });
+  const pendingPaths = new Map(pending.map(row => [row.path, identityKey(row.source, row.id)]));
+  const records = [...iterateAcceptedItems(store)], identify = identifyItem(records.map(record => record.item));
   const history = records.length ? await itemHistory(output, signal) : undefined;
   const files = new Set<string>(), liveIds = new Map<string, string>();
   const posts = new Map<string, Publication & { sources: string[] }>();
@@ -99,7 +101,8 @@ export async function generateDirectory(config: InstanceContext, store: Storage,
     // Multiple live paths for one identity cannot be chosen automatically.
     if (existing.length > 1) continue;
     // Existing or deleted history blocks regeneration unless explicitly requested.
-    if (!options.rebuild && known.length) continue;
+    const resuming = existing.length === 1 && pendingPaths.get(existing[0]!) === key;
+    if (!options.rebuild && known.length && !resuming) continue;
     let path = existing[0] ?? known[0];
     // A deleted path used by different identities cannot safely be restored.
     if (path && !existing.length && occupants.get(path)?.size !== 1) continue;
@@ -117,8 +120,20 @@ export async function generateDirectory(config: InstanceContext, store: Storage,
     }))];
     // A worktree may contain multiple formats. Rebuild keeps both the known
     // pathname and its representation; the target format selects new paths.
-    if (path.endsWith('.json')) await write(path, JSON.stringify({ schemaVersion: 1, evidenceTrust: 'untrusted', ...record }, null, 2) + '\n', !options.rebuild);
-    else for (const locale of ['en', 'zh-CN'] as const) await write((locale === 'en' ? '' : '_translations/zh-CN/') + path, renderItem(record, locale, topics), !options.rebuild);
+    const intent = store.retention.exportIntent(output, path, source, id).changes || pendingPaths.get(path) === key;
+    const representations: [string, string][] = path.endsWith('.json')
+      ? [[path, JSON.stringify({ schemaVersion: 1, evidenceTrust: 'untrusted', ...record }, null, 2) + '\n']]
+      : (['en', 'zh-CN'] as const).map(locale => [
+        locale === 'en' ? path : '_translations/zh-CN/' + path,
+        renderItem(record, locale, topics),
+      ]);
+    for (const [index, [name, body]] of representations.entries()) {
+      // An interrupted export only fills missing representations. A local edit
+      // to a previously written file remains authoritative.
+      if (!resuming || options.rebuild || !files.has(name)) await write(name, body, !options.rebuild);
+      if (intent && index === 0) store.recordPublications([[source, id]], false, signal);
+    }
+    if (intent) store.retention.exportDone(output, path);
   }
   signal?.throwIfAborted(); store.assertLease();
   if (JSON.stringify(previous) !== JSON.stringify(registry) || !existsSync(topicsFile)) await atomicWrite(topicsFile, JSON.stringify(registry, null, 2) + '\n', signal);
@@ -144,4 +159,70 @@ export async function generateDirectory(config: InstanceContext, store: Storage,
     await write('_recommendations.json', JSON.stringify(await recommendationManifest(posts, store, at, relations), null, 2) + '\n');
   }
   return { output, format, written, items: records.length };
+}
+
+/** Adopt identifiable current files and Git history before enabling age deletion. */
+export async function adoptExportPublications(store: Storage, output: string, signal?: AbortSignal): Promise<void> {
+  const identify = identifyItem(store.retention.publicationHints());
+  const history = await itemHistory(output, signal);
+  const found = new Set<string>();
+  const batch: [string, string][] = [];
+  function inspect(path: string, body: Buffer) {
+    signal?.throwIfAborted();
+    const document = itemDocument(path, body.toString());
+    const key = document && identify(path, document.fields);
+    if (!key || found.has(key)) return;
+    found.add(key);
+    batch.push(JSON.parse(key));
+    if (batch.length === 256) store.recordPublications(batch.splice(0), false, signal);
+  }
+  for await (const path of treeFiles(output)) {
+    signal?.throwIfAborted();
+    if (!/\.(md|json)$/.test(path)) continue;
+    const body = await readFile(join(output, path), { signal });
+    inspect(path, body);
+    history.observed(path, body);
+  }
+  for await (const [path, body] of history.items()) inspect(path, body);
+  if (batch.length) store.recordPublications(batch, false, signal);
+}
+
+export async function recoverExportPublications(store: Storage, { root, cutoff, signal }: { root?: string; cutoff?: string; signal?: AbortSignal } = {}) {
+  const intents = store.retention.exportIntents(root);
+  const pending: (typeof intents[number] & { reason: string })[] = [];
+  for (const row of intents) {
+    signal?.throwIfAborted();
+    const paths = row.path.endsWith('.json') ? [row.path] : [row.path, '_translations/zh-CN/' + row.path];
+    const key = identityKey(row.source, row.id);
+    let matches: boolean[];
+    try {
+      const output = await lstat(row.root).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (output && !output.isDirectory()) throw new Error('Export output is not a regular directory');
+      matches = output ? await Promise.all(paths.map(async path => {
+        try {
+          const destination = await ensureSafe(row.root, path);
+          if (!(await lstat(destination)).isFile()) return false;
+          const document = itemDocument(path, await readFile(destination, { encoding: 'utf8', signal }));
+          return !!document && explicitItemIdentity(document.fields) === key;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw error;
+        }
+      })) : paths.map(() => false);
+    } catch (error) {
+      signal?.throwIfAborted();
+      pending.push({ ...row, reason: 'Output could not be inspected: ' + String(error) });
+      continue;
+    }
+    if (matches.some(Boolean)) store.recordPublications([[row.source, row.id]], false, signal);
+    if (matches.every(Boolean) || cutoff && row.prepared_at < cutoff) {
+      store.assertLease();
+      store.retention.exportDone(row.root, row.path);
+    } else {
+      pending.push({ ...row, reason: 'Expected export representations are missing or belong to another item' });
+    }
+  }
+  return { pending };
 }

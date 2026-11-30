@@ -76,7 +76,7 @@ export async function transcriptStep(item: Item, store: Storage, agent: AgentRun
       }
       if (!output) {
         if (!execute) return { item, ready: false, performed: false };
-        const task = await fixedTask(store, agent, 'transcript', input, { signal, retryFailed, generator });
+        const task = await fixedTask(store, agent, 'transcript', input, { signal, retryFailed, generator, items: [{source:item.source,id:item.id}] });
         const error = (store.tasks.error(task.key) as { error: string | null }).error;
         return { item, ready: false, performed: task.performed || !!task.output, deferred: task.state === 'deferred', failed: task.state === 'failed', ...(error ? { error } : {}) };
       }

@@ -87,7 +87,7 @@ export async function paidTask<T extends TaskResult>(
       await mkdir(workspace, { recursive: true, mode: 0o700 });
       await atomicWrite(
         join(workspace, '.feedgarden-workspace.json'),
-        JSON.stringify({ version: 1, [options.owner ?? 'task']: key }),
+        JSON.stringify({ version: 1, pid:process.pid, [options.owner ?? 'task']: key }),
       );
       await atomicWrite(
         join(workspace, 'attempt.json'),

@@ -25,11 +25,12 @@ export async function taskKey(agent: InstanceContext['agent'], kind: AuxiliaryTa
 }
 
 /** One durable task visit. Recovery precedes quota spending; deferred work is resumable. */
-export async function fixedTask(store: Storage, agent: AgentRuntimeConfig, kind: AuxiliaryTask, input: unknown, options: { signal?: AbortSignal; retryFailed?: boolean; generator?: TaskGenerator; resolveAgent?: AgentResolver } = {}): Promise<{ output?: unknown; key: string; state: string; performed: boolean }> {
+export async function fixedTask(store: Storage, agent: AgentRuntimeConfig, kind: AuxiliaryTask, input: unknown, options: { signal?: AbortSignal; retryFailed?: boolean; items?: {source:string;id:string}[]; generator?: TaskGenerator; resolveAgent?: AgentResolver } = {}): Promise<{ output?: unknown; key: string; state: string; performed: boolean }> {
   options.signal?.throwIfAborted(); store.assertLease();
   const json = JSON.stringify(input);
   if (json.length > agent.maxInputChars) throw new Error('Fixed task exceeds agent.maxInputChars; split the input');
   const key = await taskKey(agent, kind, input), now = nowIso();
+  store.retention.linkTask(key, options.items ?? [], now);
   let row = store.tasks.find(key) as TaskRow | undefined;
   if (!row) {
     options.signal?.throwIfAborted(); store.assertLease();

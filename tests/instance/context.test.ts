@@ -39,10 +39,38 @@ function storageCapabilities(reader: ReadStorage, writer: Storage) {
   reader.setMeta('key', 'value');
   // @ts-expect-error Read repositories cannot cancel a run.
   reader.runs.cancel('run');
+  // @ts-expect-error Workspace discovery cannot clear ownership pointers.
+  reader.batches.clearWorkspace('batch', 'path');
+  // @ts-expect-error Retention previews cannot invoke the mutating sweep.
+  reader.retention.sweep('cutoff', 'now');
   // @ts-expect-error Application writers cannot prepare raw SQL.
   writer.statement('DELETE FROM items');
   // @ts-expect-error The SQLite connection is private to storage implementations.
   writer.db;
 }
 void storageCapabilities;
+
+test('retired workspace retention configuration points to the replacement for both backends', () => {
+  for (const backend of ['opencode', 'dsh']) {
+    const result = configSchema.safeParse({ ...settings(), agent: { backend, model: 'fixture/model', workspaceRetentionDays: 7 } });
+    assert.equal(result.success, false);
+    if (!result.success) assert.match(result.error.message, /agent\.workspaceRetentionDays was removed; use retention\.workspaceDays/);
+  }
+});
+
+test('retention covers active selection and observation windows or is disabled', () => {
+  const source = {
+    id: 'hackernews', name: 'Hacker News', intervalHours: 1,
+    streams: [{ id: 'main', routes: [{ id: 'rss', kind: 'feed' }] }],
+    selection: { method: 'hn-engagement', updateDays: 30 },
+  };
+  const config = { ...settings(), observedDays: 12, sources: [source] };
+  const invalid = configSchema.safeParse(config);
+  assert.equal(invalid.success, false);
+  assert.match(invalid.error?.message ?? '', /at least 30 days/);
+  for (const days of [0, 30]) assert.equal(configSchema.safeParse({ ...config, retention: { days } }).success, true);
+  const disabledSource = { ...config, sources: [{ ...source, enabled: false }] };
+  assert.equal(configSchema.safeParse({ ...disabledSource, retention: { days: 12 } }).success, true);
+  assert.equal(configSchema.safeParse({ ...disabledSource, retention: { days: 11 } }).success, false);
+});
 

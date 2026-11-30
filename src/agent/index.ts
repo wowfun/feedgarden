@@ -9,4 +9,4 @@ export { reportSkill, reportTaskSkill } from './instructions.js';
 export { fixedTask, taskKey } from './tasks.js';
 export type { TaskGenerator } from './tasks.js';
 export { apply } from './tools/dsh-plugin.mjs';
-export { pruneWorkspaces } from './workspaces.js';
+export { previewWorkspaces, pruneWorkspaceReceipts, pruneWorkspaces } from './workspaces.js';

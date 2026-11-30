@@ -64,3 +64,7 @@ Use the verified remedies reference for Fake-IP DNS, Git transport and provider-
 Live `channel` queries and `read URL` return evidence without ingestion. Use `--save` only when the user asks to save an item. Saving does not publish. Generate or activate native schedules only when scheduling is explicitly requested; `schedule prepare --platform windows/systemd/launchd` generates files without activating them.
 
 Report the selected instance, timezone and fixed date; completed, missing, disabled and not-ready sources; run IDs, unfinished work and `retryAt`; and publication results by target. A confirmed Git push completes publication: report its commit, or an unchanged target when no push was needed. Keep deployment and live provider verification separate, and never describe queued, deferred or merely generated output as published.
+
+## Retention maintenance
+
+Use `instance cleanup --dry-run` for a read-only preview and `instance cleanup` for explicit cleanup. Normal write operations check the same policy daily. Unpublished evidence expires from first collection (15 days by default); published identities remain. Agent workspaces use a separate seven-day default. Only `instance cleanup --compact` requests full database compaction. Never infer an instance from this Skill's directory.

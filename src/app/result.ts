@@ -1,10 +1,13 @@
 import type { budgetReport, FreeModelSelection } from '../agent/index.js';
 import type { collect, rankItems, relate, summarize } from '../content/index.js';
+import type { issue } from '../contracts/errors.js';
 import type { exportTarget, publish } from '../publishing/index.js';
 import type { RunScope } from '../runs/index.js';
 import type { setupTwitter } from '../sources/index.js';
 import type { fetchClippings } from '../ui/index.js';
+import type { CleanupResult } from './cleanup.js';
 export interface OperationResult {
+  cleanup?: Extract<CleanupResult, { kind: 'performed' }> | { kind: 'failed'; issue: ReturnType<typeof issue> };
   freeModels?: FreeModelSelection;
   collections?: Awaited<ReturnType<typeof collect>>; explicitItems?: number; rank?: Awaited<ReturnType<typeof rankItems>>;
   summary?: Awaited<ReturnType<typeof summarize>>; relations?: Awaited<ReturnType<typeof relate>>;

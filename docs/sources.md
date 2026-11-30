@@ -26,7 +26,7 @@ Explicit non-article and outside-section decisions are cached per source and str
 
 GitHub Trending and its repository-search fallback are discovery snapshots, dated by first observation. Search is based on recent pushes and total stars; it is not a substitute Trending ranking. GitHub is enabled in the checked-in configuration.
 
-Reddit continues to collect weekly Top RSS snapshots and select daily Top 50 candidates by their original dates; a weekly feed does not imply that every entry belongs to yesterday. Already published items survive later ranking changes.
+Reddit continues to collect weekly Top RSS snapshots and select daily Top 10 candidates by their original dates; a weekly feed does not imply that every entry belongs to yesterday. Already published items survive later ranking changes.
 
 arXiv API dates represent submission dates, and the existing lexical keyword filter still applies. Delayed public availability can put an item outside a strict yesterday window even in an evening run. Product Hunt leaderboard items use the start of their source-local day in America/Los_Angeles, converted to an instant; they are not exact launch timestamps. The [daily task policy](daily-updates.md) keeps those date bases and intentionally does not backfill expired candidates.
 

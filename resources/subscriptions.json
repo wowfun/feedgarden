@@ -4,7 +4,7 @@
     "name": "Hacker News",
     "selection": {
       "method": "hn-engagement",
-      "dailyLimit": 50,
+      "dailyLimit": 10,
       "updateDays": 7
     },
     "enabled": true,
@@ -757,7 +757,7 @@
     "name": "Reddit",
     "selection": {
       "method": "reddit-rss-percentile",
-      "dailyLimit": 50,
+      "dailyLimit": 10,
       "updateDays": 7
     },
     "enabled": true,

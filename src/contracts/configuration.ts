@@ -24,7 +24,7 @@ export const sourceSchema = z.object({
   includeKeywords: z.array(z.string().min(2)).default([]),
   selection: z.object({
     method: z.enum(['hn-engagement', 'reddit-rss-percentile']),
-    dailyLimit: z.number().int().min(1).max(2000).default(50),
+    dailyLimit: z.number().int().min(1).max(2000).default(10),
     updateDays: z.number().int().min(1).max(30).default(7),
   }).strict().optional(),
   agent: z.object({ model: z.string().trim().min(1).optional(), effort: z.string().trim().min(1).optional(), candidates: z.array(candidateSchema).optional() }).strict().optional(),

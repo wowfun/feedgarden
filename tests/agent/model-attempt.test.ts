@@ -299,3 +299,14 @@ test('authentication failure stops paid task processing after recording the fail
     assert.equal(store.statement("SELECT count(*) n FROM agent_calls WHERE status='failed'").get().n, 1);
   } finally { store.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('validation repair records both attempts token usage without adding context occupancy',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'fdg-usage-')),store=new Store(':memory:');
+ try{
+  const agent=await configuredAgent({...configSchema.shape.agent.parse({model:'fixture/usage'}),runtimeDirectory:root});let calls=0;
+  const result=await paidTask(store,agent,'usage',{}, {remaining:()=>5-calls,begin:()=>{calls++;},generate:async(_a,_r,directory)=>({output:{},directory,events:[],usage:[{used:9999}],tokenUsage:{inputTokens:10,outputTokens:2,totalTokens:12}}),validate:()=>{if(calls===1)throw new ArtifactError('Repair this artifact');}});
+  assert.ok(result.result);const rows=store.modelCallRecords();assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(row=>JSON.parse(row.usage!).tokenUsage),[{inputTokens:10,outputTokens:2,totalTokens:12},{inputTokens:10,outputTokens:2,totalTokens:12}]);
+  assert.deepEqual(rows.map(row=>row.status),['failed','succeeded']);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});

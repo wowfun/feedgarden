@@ -120,8 +120,10 @@ export async function paidTask<T extends TaskResult>(
       store.models.recordAttempt(id, key, JSON.stringify(agent.execution), workspace, inputHash, 'running', nowIso());
       options.begin(workspace);
       let result: T;
+      let attemptUsage: unknown;
       try {
         result = await options.generate(agent, repair, workspace);
+        attemptUsage = result.tokenUsage;
         if (result.execution && JSON.stringify(result.execution) !== JSON.stringify(agent.execution))
           throw new ModelError('ARTIFACT_INVALID', 'Attempt returned a different execution identity');
         options.validate(result.output);
@@ -132,6 +134,8 @@ export async function paidTask<T extends TaskResult>(
           attemptId: id,
           execution: agent.execution,
           error: errorText(error),
+          tokenUsage: (error as {tokenUsage?:unknown}).tokenUsage ?? attemptUsage ?? null,
+          contextUpdates: (error as {contextUsage?:unknown}).contextUsage ?? [],
           ...(primary.freeModelRetryUntil && error instanceof ModelError && fallbackCodes.has(error.code) ? { freeModelFailure: true } : {}),
         });
         store.models.failAttempt(id);
@@ -165,6 +169,7 @@ export async function paidTask<T extends TaskResult>(
         attemptId: id,
         execution: agent.execution,
         updates: result.usage,
+        tokenUsage: result.tokenUsage ?? null,
       });
       store.models.completeAttempt(id);
       return { result, agent, deferred: false, workspace };

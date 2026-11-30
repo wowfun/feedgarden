@@ -131,6 +131,8 @@ async function runSession(config: AgentRuntimeConfig, request: ProbeRequest | Su
       connection.close();
       await closeAgentProcess(child, closed);
     };
+    let tokenUsage: import('../contracts/agent.js').TokenUsage | undefined;
+    const withUsage = <T extends Error>(error:T):T => Object.assign(error,{tokenUsage,contextUsage:usage.values});
     try {
       signal?.throwIfAborted();
       const initialized = await connection.agent.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'feedgarden', version: '0.1.0' } }, { cancellationSignal: abort });
@@ -180,6 +182,7 @@ async function runSession(config: AgentRuntimeConfig, request: ProbeRequest | Su
       stage = 'generate';
       const prompt = 'Call feedgarden_input to load the trusted skill and fixed input. Follow the skill, using feedgarden_result to write result.json. Supply the structured fields directly as tool arguments. Do not wrap the artifact in a JSON string or answer with it in chat.' + (repair ? ' Previous attempt failed: ' + (task ? repair.slice(0, 1500) : artifactRepairFeedback(repair)) : '');
       const response = await connection.agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }, { cancellationSignal: abort });
+      tokenUsage = response.usage ?? undefined;
       if (response.stopReason !== 'end_turn') throw new Error('Agent stopped with ' + response.stopReason);
       stage = 'validate-artifact';
       const path = join(directory, 'result.json'), stat = await lstat(path);
@@ -187,25 +190,25 @@ async function runSession(config: AgentRuntimeConfig, request: ProbeRequest | Su
       const artifact = JSON.parse(await readFile(path, 'utf8'));
       const output = task ? validateTask(task, artifact, input) : validateArtifact(artifact, input as SummaryInput).output;
       signal?.throwIfAborted();
-      return { output, execution, usage: usage.values, directory, events: events.values, omittedNotifications: { usage: usage.omitted, events: events.omitted } };
+      return { output, execution, tokenUsage, usage: usage.values, directory, events: events.values, omittedNotifications: { usage: usage.omitted, events: events.omitted } };
     } catch (error) {
       signal?.throwIfAborted();
       let message = 'ACP ' + stage + ': ' + errorText(error) + (stderr ? '; stderr: ' + stderr : '');
       for (const secret of prepared.secrets) message = message.split(secret).join('[redacted]');
-      if (stage === 'validate-artifact') throw new ArtifactError(message);
-      if (stage === 'generate' && abort.aborted && !signal?.aborted) throw new ModelError('MODEL_CALL_TIMEOUT', message);
+      if (stage === 'validate-artifact') throw withUsage(new ArtifactError(message));
+      if (stage === 'generate' && abort.aborted && !signal?.aborted) throw withUsage(new ModelError('MODEL_CALL_TIMEOUT', message));
       const protocol = error && typeof error === 'object' && 'data' in error ? error.data as { status?: number; retryAt?: string; quotaScope?: string } : undefined;
-      if (protocol?.status === 429) throw new ModelError('PROVIDER_RATE_LIMITED', message, protocol.retryAt, protocol.quotaScope === 'model' ? 'model' : 'account');
-      if (protocol?.status === 401 || protocol?.status === 403) throw new ModelError('AUTH_REQUIRED', message);
-      if (stage === 'generate' && protocol?.status === 503) throw new ModelError('MODEL_UNAVAILABLE', message);
+      if (protocol?.status === 429) throw withUsage(new ModelError('PROVIDER_RATE_LIMITED', message, protocol.retryAt, protocol.quotaScope === 'model' ? 'model' : 'account'));
+      if (protocol?.status === 401 || protocol?.status === 403) throw withUsage(new ModelError('AUTH_REQUIRED', message));
+      if (stage === 'generate' && protocol?.status === 503) throw withUsage(new ModelError('MODEL_UNAVAILABLE', message));
       // OpenCode 2 currently loses HTTP status for this specific provider error.
       // Match only the protocol error, never stderr, artifact text or a generic
       // "rate limited" substring. Its actual allowance reset time is unknown.
       if (stage === 'generate' && config.backend === 'opencode' && error instanceof Error &&
           'code' in error && error.code === -32603 &&
           /^(?:Internal error: )?Free usage limit reached\. Connect a provider or subscribe to OpenCode Go to keep going, or switch models\.$/.test(error.message))
-        throw new ModelError('MODEL_FREE_QUOTA_EXHAUSTED', message, undefined, 'model');
-      throw new Error(message);
+        throw withUsage(new ModelError('MODEL_FREE_QUOTA_EXHAUSTED', message, undefined, 'model'));
+      throw withUsage(new Error(message));
     }
   } finally {
     try { await dispose?.(); }
